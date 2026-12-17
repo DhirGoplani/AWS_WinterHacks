@@ -1,0 +1,26 @@
+[
+  {
+    "location_id": "ahmedabad__campus-default",
+    "name": "Ahmedabad Campus Default",
+    "city": "Ahmedabad",
+    "state": "Gujarat",
+    "lat": 23.0225,
+    "lon": 72.5714
+  },
+  {
+    "location_id": "delhi__campus-default",
+    "name": "Delhi Campus Default",
+    "city": "Delhi",
+    "state": "Delhi",
+    "lat": 28.6139,
+    "lon": 77.209
+  },
+  {
+    "location_id": "mumbai__campus-default",
+    "name": "Mumbai Campus Default",
+    "city": "Mumbai",
+    "state": "Maharashtra",
+    "lat": 19.076,
+    "lon": 72.8777
+  }
+]
