@@ -1,0 +1,367 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root,
+  [data-theme="light"] {
+    --bg-main: #F2F0E6;
+    --bg-secondary: #E5E9DD;
+    --bg-card: #FAF9F3;
+    --bg-elevated: #FFFFFF;
+    --bg-sage: #DCE5D7;
+    --bg-input: #FAF9F3;
+
+    --accent-primary: #203B2C;
+    --accent-primary-hover: #172B20;
+    --accent-secondary: #294632;
+    --accent-sage: #87977C;
+    --accent-terracotta: #A96543;
+
+    --text-main: #172B20;
+    --text-secondary: #5D665A;
+    --text-heading: #203B2C;
+    --text-on-accent: #F3F0E5;
+
+    --border-subtle: #D5D9CD;
+    --border-strong: #87977C;
+
+    --header-bg: #F2F0E6;
+    --hero-bg: #1C3225;
+    --hero-bg-end: #203B2C;
+    --hero-text: #F3F0E5;
+    --hero-muted: #DCE5D7;
+
+    --badge-good-bg: #DCE5D7;
+    --badge-good-text: #172B20;
+    --badge-good-border: #87977C;
+    --badge-good-dot: #203B2C;
+
+    --badge-mod-bg: rgba(182, 138, 44, 0.14);
+    --badge-mod-text: #855D12;
+    --badge-mod-border: rgba(182, 138, 44, 0.36);
+    --badge-mod-dot: #B5821C;
+
+    --badge-poor-bg: rgba(169, 101, 67, 0.15);
+    --badge-poor-text: #8E4422;
+    --badge-poor-border: rgba(169, 101, 67, 0.38);
+    --badge-poor-dot: #A96543;
+
+    --badge-sev-bg: rgba(163, 53, 53, 0.13);
+    --badge-sev-text: #8F2C2C;
+    --badge-sev-border: rgba(163, 53, 53, 0.35);
+    --badge-sev-dot: #A33535;
+
+    --badge-unk-bg: #E5E9DD;
+    --badge-unk-text: #5D665A;
+    --badge-unk-border: #D5D9CD;
+    --badge-unk-dot: #687A50;
+
+    --body-gradient:
+      radial-gradient(ellipse 75% 40% at 10% 4%, rgba(135, 151, 124, 0.18), transparent 65%),
+      radial-gradient(ellipse 55% 35% at 92% 14%, rgba(32, 59, 44, 0.07), transparent 60%),
+      linear-gradient(180deg, #EAECE2 0%, #F2F0E6 280px, #F2F0E6 100%);
+    --grid-line: rgba(23, 43, 32, 0.035);
+    --map-bg: #E5E9DD;
+    --map-filter: sepia(0.08) saturate(0.88) contrast(0.98);
+  }
+
+  [data-theme="dark"] {
+    --bg-main: #102219;
+    --bg-secondary: #182C20;
+    --bg-card: #1A3023;
+    --bg-elevated: #203727;
+    --bg-sage: #182C20;
+    --bg-input: #12251A;
+
+    --accent-primary: #294832;
+    --accent-primary-hover: #355B3D;
+    --accent-secondary: #36563C;
+    --accent-sage: #9EAD9C;
+    --accent-terracotta: #BD8968;
+
+    --text-main: #F3F0E5;
+    --text-secondary: #C4CCBF;
+    --text-heading: #F3F0E5;
+    --text-on-accent: #F3F0E5;
+
+    --border-subtle: #304536;
+    --border-strong: #4A6A52;
+
+    --header-bg: #14271D;
+    --hero-bg: #14271D;
+    --hero-bg-end: #182C20;
+    --hero-text: #F3F0E5;
+    --hero-muted: #C4CCBF;
+
+    --badge-good-bg: rgba(41, 72, 50, 0.55);
+    --badge-good-text: #E2ECE0;
+    --badge-good-border: rgba(135, 151, 124, 0.42);
+    --badge-good-dot: #9EAD9C;
+
+    --badge-mod-bg: rgba(212, 168, 72, 0.16);
+    --badge-mod-text: #F0D28C;
+    --badge-mod-border: rgba(212, 168, 72, 0.36);
+    --badge-mod-dot: #E0B85C;
+
+    --badge-poor-bg: rgba(189, 137, 104, 0.2);
+    --badge-poor-text: #F2C3A7;
+    --badge-poor-border: rgba(189, 137, 104, 0.42);
+    --badge-poor-dot: #BD8968;
+
+    --badge-sev-bg: rgba(207, 94, 94, 0.2);
+    --badge-sev-text: #F5BABA;
+    --badge-sev-border: rgba(207, 94, 94, 0.42);
+    --badge-sev-dot: #E07070;
+
+    --badge-unk-bg: #182C20;
+    --badge-unk-text: #C4CCBF;
+    --badge-unk-border: #304536;
+    --badge-unk-dot: #9EAD9C;
+
+    --body-gradient:
+      radial-gradient(ellipse 75% 42% at 15% 4%, rgba(41, 72, 50, 0.22), transparent 65%),
+      radial-gradient(ellipse 55% 35% at 88% 12%, rgba(189, 137, 104, 0.045), transparent 60%),
+      linear-gradient(180deg, #0E1D15 0%, #102219 320px, #102219 100%);
+    --grid-line: rgba(158, 173, 156, 0.035);
+    --map-bg: #14271D;
+    --map-filter: sepia(0.32) hue-rotate(88deg) saturate(0.72) brightness(0.92) contrast(1.05);
+  }
+
+  html {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 16px;
+    background-color: var(--bg-main);
+    color: var(--text-main);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-size: 1rem;
+    font-weight: 450;
+    line-height: 1.6;
+    background-color: var(--bg-main);
+    background-image: var(--body-gradient);
+    color: var(--text-main);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+}
+
+.font-editorial {
+  font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
+  letter-spacing: -0.015em;
+  font-weight: 400;
+}
+
+.cp-hero-title {
+  font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
+  font-size: clamp(2.5rem, 4.4vw, 4.25rem);
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  font-weight: 400;
+}
+
+.cp-page-title {
+  font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
+  font-size: clamp(2rem, 3.2vw, 3rem);
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  font-weight: 400;
+}
+
+.cp-section-title {
+  font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
+  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  font-weight: 400;
+}
+
+.cp-card-title {
+  font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
+  font-size: clamp(1.2rem, 1.4vw, 1.375rem);
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  font-weight: 400;
+}
+
+.cp-data-value {
+  font-size: clamp(1.5rem, 2vw, 2.125rem);
+  line-height: 1.15;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-paper-texture {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.024'/%3E%3C/svg%3E");
+}
+
+.cp-editorial-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+.cp-card {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.03);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.cp-card-sage {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sage);
+  color: var(--text-main);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.cp-panel-sage {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-secondary);
+  color: var(--text-main);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.cp-section-forest {
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(135deg, var(--hero-bg) 0%, var(--hero-bg-end) 100%);
+  color: var(--hero-text);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+}
+
+.cp-card-interactive {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.025);
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.cp-card-interactive:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  transform: translateY(-1px);
+}
+
+.cp-input {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  border-radius: 8px;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.cp-input::placeholder {
+  color: var(--text-secondary);
+}
+
+.cp-input:focus {
+  border-color: var(--accent-primary);
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(84, 118, 83, 0.22);
+}
+
+.cp-btn-primary {
+  background-color: var(--accent-primary);
+  color: var(--text-on-accent);
+  border-radius: 8px;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.cp-btn-primary:hover {
+  background-color: var(--accent-primary-hover);
+}
+
+@keyframes cpFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cp-fade-in {
+  animation: cpFadeIn 220ms ease-out both;
+}
+
+/* Theme-aware Leaflet map styling */
+.leaflet-container {
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--map-bg);
+  z-index: 1;
+}
+
+.leaflet-tile-pane {
+  filter: var(--map-filter);
+}
+
+.cp-ground-marker {
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.cp-ground-marker:hover {
+  transform: scale(1.12);
+}
+
+.cp-station-marker {
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.cp-station-marker:hover {
+  transform: rotate(45deg) scale(1.12);
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 0;
+  max-width: 280px;
+}
+
+.leaflet-popup-content {
+  margin: 12px 14px;
+  color: var(--text-main);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.leaflet-popup-tip {
+  box-shadow: none;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .cp-card-interactive:hover {
+    transform: none;
+  }
+}
