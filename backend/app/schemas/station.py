@@ -29,6 +29,9 @@ class NearbyStationItem(BaseModel):
     latest_reading_at: str | None = None
     reading_age_minutes: float | None = None
     freshness: str
+    aqi: float | None = None
+    aqi_category: str | None = None
+    pollutants: PollutantsPayload | None = None
 
 
 class NearbyStationsData(BaseModel):

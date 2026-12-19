@@ -1,7 +1,7 @@
 """OpenStreetMap Overpass adapter for cricket ground discovery (Section 6.1 & 6.2)."""
 from __future__ import annotations
 
-import uuid
+import math
 from typing import Any
 
 import httpx
@@ -14,6 +14,9 @@ from app.utils.datetime_utils import to_utc_iso, utc_now
 from app.utils.geohash import encode as geohash_encode
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = (OVERPASS_URL,)
+NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+_EXCLUDED_NOMINATIM_CATEGORIES = {"shop", "highway", "railway", "boundary", "place"}
 
 
 def _classify_osm_ground_type(tags: dict[str, Any]) -> str | None:
@@ -41,10 +44,96 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
         self.settings = settings or get_settings()
         self._client = client
 
+    async def _discover_nominatim_fallback(
+        self, latitude: float, longitude: float, radius_km: float, headers: dict[str, str]
+    ) -> list[dict[str, Any]]:
+        d_lat = radius_km / 111.0
+        cos_lat = max(0.2, abs(math.cos(math.radians(latitude))))
+        d_lon = radius_km / (111.0 * cos_lat)
+        viewbox = f"{longitude - d_lon:.4f},{latitude + d_lat:.4f},{longitude + d_lon:.4f},{latitude - d_lat:.4f}"
+        now_iso = to_utc_iso(utc_now())
+        results: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            for term in ("cricket", "cricket ground", "cricket stadium"):
+                try:
+                    resp = await client.get(
+                        NOMINATIM_SEARCH_URL,
+                        params={
+                            "q": term,
+                            "format": "jsonv2",
+                            "addressdetails": 1,
+                            "limit": 25,
+                            "viewbox": viewbox,
+                            "bounded": 1,
+                        },
+                        headers=headers,
+                    )
+                    if resp.status_code != 200:
+                        continue
+                    for item in resp.json():
+                        osm_type = str(item.get("osm_type") or "node")
+                        osm_id = str(item.get("osm_id") or item.get("place_id") or "")
+                        raw_name = str(item.get("name") or "").strip()
+                        if not osm_id or not raw_name:
+                            continue
+                        category = str(item.get("category") or "").lower()
+                        if category in _EXCLUDED_NOMINATIM_CATEGORIES:
+                            continue
+                        gid = f"grd_osm_{osm_type}_{osm_id}"
+                        if gid in seen_ids:
+                            continue
+                        seen_ids.add(gid)
+                        lat_f, lon_f = float(item["lat"]), float(item["lon"])
+                        addr = item.get("address") or {}
+                        locality = (
+                            addr.get("neighbourhood")
+                            or addr.get("suburb")
+                            or addr.get("city_district")
+                            or addr.get("town")
+                        )
+                        name = (
+                            f"{raw_name} ({locality})"
+                            if raw_name.lower() in ("cricket ground", "cricket pitch") and locality
+                            else raw_name
+                        )
+                        g_type = (
+                            "stadium"
+                            if "stadium" in str(item.get("type") or "").lower() or "stadium" in name.lower()
+                            else "cricket_ground"
+                        )
+                        results.append(
+                            {
+                                "ground_id": gid,
+                                "ground_name": name,
+                                "description": None,
+                                "address": item.get("display_name"),
+                                "city": addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district"),
+                                "state": addr.get("state"),
+                                "pincode": addr.get("postcode"),
+                                "latitude": round(lat_f, 6),
+                                "longitude": round(lon_f, 6),
+                                "geohash": geohash_encode(lat_f, lon_f, precision=6),
+                                "ground_type": g_type,
+                                "access_type": "unknown",
+                                "access_verified": False,
+                                "surface_type": None,
+                                "source_type": "osm",
+                                "source_reference": f"osm:{osm_type}/{osm_id}",
+                                "verification_status": "pending",
+                                "created_at": now_iso,
+                                "updated_at": now_iso,
+                            }
+                        )
+                except httpx.HTTPError:
+                    continue
+        return results
+
     async def discover(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
         radius_m = int(max(500, min(radius_km, self.settings.max_search_radius_km) * 1000))
         query = (
-            f"[out:json][timeout:10];"
+            f"[out:json][timeout:6];"
             f"("
             f'  nwr["sport"="cricket"](around:{radius_m},{latitude},{longitude});'
             f'  nwr["leisure"="stadium"]["name"~"[Cc]ricket"](around:{radius_m},{latitude},{longitude});'
@@ -52,40 +141,81 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
             f"out center tags;"
         )
         headers = {"User-Agent": f"{self.settings.app_name}/1.0"}
+        timeout_sec = min(max(self.settings.provider_timeout_seconds, 6.0), 8.0)
+        urls = (OVERPASS_URL,) if self._client is not None else OVERPASS_URLS
 
-        try:
-            if self._client is not None:
-                resp = await self._client.post(OVERPASS_URL, data={"data": query}, headers=headers)
-            else:
-                async with httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds) as client:
-                    resp = await client.post(OVERPASS_URL, data={"data": query}, headers=headers)
-        except httpx.TimeoutException as exc:
-            raise AppError(
-                code="PROVIDER_TIMEOUT",
-                message="Ground discovery provider timed out.",
-                status_code=status.HTTP_502_BAD_GATEWAY,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise AppError(
-                code="DATA_UNAVAILABLE",
-                message="Ground discovery provider request failed.",
-                status_code=status.HTTP_502_BAD_GATEWAY,
-            ) from exc
+        payload: dict[str, Any] | None = None
+        last_error: AppError | None = None
 
-        if resp.status_code == 429:
-            raise AppError(
-                code="RATE_LIMITED",
-                message="Ground discovery provider rate-limited the request.",
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-        if resp.status_code >= 400:
-            raise AppError(
-                code="DATA_UNAVAILABLE",
-                message="Ground discovery provider returned an error.",
-                status_code=status.HTTP_502_BAD_GATEWAY,
-            )
+        for url in urls:
+            try:
+                if self._client is not None:
+                    resp = await self._client.post(url, data={"data": query}, headers=headers)
+                else:
+                    async with httpx.AsyncClient(timeout=timeout_sec) as client:
+                        resp = await client.post(url, data={"data": query}, headers=headers)
+            except httpx.TimeoutException as exc:
+                last_error = AppError(
+                    code="PROVIDER_TIMEOUT",
+                    message="Ground discovery provider timed out.",
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+                if self._client is not None:
+                    raise last_error from exc
+                continue
+            except httpx.HTTPError as exc:
+                last_error = AppError(
+                    code="DATA_UNAVAILABLE",
+                    message="Ground discovery provider request failed.",
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+                if self._client is not None:
+                    raise last_error from exc
+                continue
 
-        payload = resp.json()
+            if resp.status_code == 429:
+                last_error = AppError(
+                    code="RATE_LIMITED",
+                    message="Ground discovery provider rate-limited the request.",
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+                if self._client is not None:
+                    raise last_error
+                continue
+            if resp.status_code >= 400:
+                last_error = AppError(
+                    code="DATA_UNAVAILABLE",
+                    message="Ground discovery provider returned an error.",
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+                if self._client is not None:
+                    raise last_error
+                continue
+
+            try:
+                payload = resp.json()
+            except ValueError as exc:
+                last_error = AppError(
+                    code="DATA_UNAVAILABLE",
+                    message="Ground discovery provider returned invalid JSON.",
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+                if self._client is not None:
+                    raise last_error from exc
+                continue
+            if not isinstance(payload, dict):
+                continue
+            break
+
+        if payload is None:
+            if self._client is not None and last_error is not None:
+                raise last_error
+            fallback = await self._discover_nominatim_fallback(latitude, longitude, radius_km, headers)
+            if fallback:
+                return fallback
+            if last_error is not None:
+                raise last_error
+            return []
         now_iso = to_utc_iso(utc_now())
         results: list[dict[str, Any]] = []
         for el in payload.get("elements", []):
@@ -100,19 +230,42 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
             if lat is None or lon is None:
                 continue
 
-            name = (tags.get("name") or "").strip()
+            name = (tags.get("name") or tags.get("official_name") or tags.get("alt_name") or "").strip()
             if not name:
                 continue
 
             lat_f, lon_f = float(lat), float(lon)
-            osm_ref = f"osm:{el.get('type', 'node')}/{el.get('id')}"
+            el_type = str(el.get("type", "node"))
+            el_id = str(el.get("id"))
+            osm_ref = f"osm:{el_type}/{el_id}"
+            address = (
+                tags.get("addr:full")
+                or ", ".join(
+                    p
+                    for p in (
+                        tags.get("addr:street"),
+                        tags.get("addr:suburb"),
+                        tags.get("addr:neighbourhood"),
+                        tags.get("addr:district"),
+                    )
+                    if p
+                )
+                or None
+            )
+            city = (
+                tags.get("addr:city")
+                or tags.get("addr:town")
+                or tags.get("addr:village")
+                or tags.get("addr:district")
+                or None
+            )
             results.append(
                 {
-                    "ground_id": f"grd_{uuid.uuid4().hex[:12]}",
+                    "ground_id": f"grd_osm_{el_type}_{el_id}",
                     "ground_name": name,
                     "description": tags.get("description"),
-                    "address": tags.get("addr:full") or tags.get("addr:street"),
-                    "city": tags.get("addr:city"),
+                    "address": address,
+                    "city": city,
                     "state": tags.get("addr:state"),
                     "pincode": tags.get("addr:postcode"),
                     "latitude": round(lat_f, 6),

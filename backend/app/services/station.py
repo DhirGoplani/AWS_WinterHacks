@@ -97,6 +97,8 @@ class StationService:
                 is_future_skewed=future,
                 settings=self.settings,
             )
+            pol = extract_pollutants(reading) if reading else None
+            cpcb = calculate_cpcb_aqi(pol) if pol else None
             items.append(
                 NearbyStationItem(
                     station_id=str(st["station_id"]),
@@ -109,6 +111,9 @@ class StationService:
                     latest_reading_at=observed_at,
                     reading_age_minutes=age_min,
                     freshness=freshness,
+                    aqi=cpcb.aqi if cpcb else None,
+                    aqi_category=cpcb.category if cpcb else None,
+                    pollutants=pol,
                 )
             )
         return NearbyStationsData(items=items)
@@ -144,13 +149,15 @@ class StationService:
             elif freshness in ("stale", "very_stale"):
                 warnings.append(f"Latest reading is {freshness.replace('_', ' ')}.")
 
+            pol = extract_pollutants(reading)
+            cpcb = calculate_cpcb_aqi(pol)
             latest_summary = StationReadingSummary(
                 observed_at=observed_at,
                 reading_age_minutes=age_min,
                 freshness=freshness,
-                aqi=None,
-                aqi_category=None,
-                pollutants=extract_pollutants(reading),
+                aqi=cpcb.aqi,
+                aqi_category=cpcb.category,
+                pollutants=pol,
             )
 
         return StationDetail(

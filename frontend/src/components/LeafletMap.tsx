@@ -33,13 +33,15 @@ export interface MapGroundItem {
 }
 
 const DEFAULT_CENTER: [number, number] = [20.5937, 78.9629];
+const DEFAULT_OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const LIGHT_TILE_URL =
-  import.meta.env.VITE_MAP_TILE_URL ||
-  'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+  import.meta.env.VITE_MAP_TILE_URL || DEFAULT_OSM_TILE_URL;
 const DARK_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+  import.meta.env.VITE_MAP_TILE_DARK_URL ||
+  import.meta.env.VITE_MAP_TILE_URL ||
+  DEFAULT_OSM_TILE_URL;
 const TILE_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 function escapeHtml(str: string): string {
   return str

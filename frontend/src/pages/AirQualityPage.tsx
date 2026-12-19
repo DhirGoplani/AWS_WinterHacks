@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useNearbyStations, useStationHistory } from '../api/hooks';
+import { useNearbyStations, useStation, useStationHistory } from '../api/hooks';
 import { LeafletMap } from '../components/LeafletMap';
 import { LocationSearch, type SelectedLocation } from '../components/LocationSearch';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../components/StateViews';
@@ -79,10 +79,31 @@ export function AirQualityPage() {
     );
   }, [stations, freshnessFilter]);
 
-  const activeStation =
+  const baseActiveStation =
     filteredStations.find((s) => s.station_id === selectedStationId) ??
     filteredStations[0] ??
     null;
+
+  const stationDetailQuery = useStation(baseActiveStation?.station_id);
+
+  const activeStation = useMemo(() => {
+    if (!baseActiveStation) return null;
+    const detail = stationDetailQuery.data;
+    if (!detail) return baseActiveStation;
+    return {
+      ...baseActiveStation,
+      aqi: baseActiveStation.aqi ?? detail.aqi ?? null,
+      aqi_category: baseActiveStation.aqi_category ?? detail.aqi_category ?? null,
+      pollutants: baseActiveStation.pollutants ?? detail.pollutants ?? null,
+      source: baseActiveStation.source ?? detail.source ?? null,
+      last_observed_at: baseActiveStation.last_observed_at ?? detail.last_observed_at ?? null,
+      reading_age_minutes:
+        baseActiveStation.reading_age_minutes ?? detail.reading_age_minutes ?? null,
+      freshness: baseActiveStation.freshness ?? detail.freshness ?? null,
+    };
+  }, [baseActiveStation, stationDetailQuery.data]);
+
+  const enrichedStations = filteredStations;
 
   const historyQuery = useStationHistory(activeStation?.station_id, 24);
 
@@ -198,7 +219,7 @@ export function AirQualityPage() {
             <div className="lg:col-span-5">
               <LeafletMap
                 grounds={[]}
-                stations={filteredStations}
+                stations={enrichedStations}
                 center={location}
                 selectedStationId={activeStation?.station_id ?? null}
                 onSelectStation={(id) => setSelectedStationId(id)}
@@ -210,7 +231,7 @@ export function AirQualityPage() {
             <div className="lg:col-span-7 cp-card overflow-hidden">
               <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-4 py-3 flex items-center justify-between">
                 <h2 className="text-[15px] font-semibold text-[var(--text-heading)]">
-                  Nearby Stations ({filteredStations.length})
+                  Nearby Stations ({enrichedStations.length})
                 </h2>
                 <span className="text-[13px] text-[var(--text-secondary)]">Select a row to inspect history</span>
               </div>
@@ -227,7 +248,7 @@ export function AirQualityPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
-                    {filteredStations.map((st) => {
+                    {enrichedStations.map((st) => {
                       const isSelected = activeStation?.station_id === st.station_id;
                       const pm25 = extractPollutant(st.pollutants?.pm25, 'µg/m³');
                       const pm10 = extractPollutant(st.pollutants?.pm10, 'µg/m³');

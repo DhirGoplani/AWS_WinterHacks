@@ -185,6 +185,16 @@ export function useNearbyStations(params: {
   });
 }
 
+export function useStation(stationId?: string | null) {
+  return useQuery({
+    queryKey: ['station', stationId],
+    queryFn: ({ signal }) => api.getStation(stationId as string, signal),
+    enabled: Boolean(stationId),
+    staleTime: 2 * 60_000,
+    retry: shouldRetry,
+  });
+}
+
 export function useStationHistory(stationId?: string | null, rangeHours = 24) {
   const fromIso = new Date(Date.now() - rangeHours * 3600_000).toISOString();
   return useQuery({
