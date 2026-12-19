@@ -336,7 +336,7 @@ export const api = {
   ) =>
     request<{ items?: Array<Record<string, unknown>>; grounds?: Array<Record<string, unknown>> }>(
       '/grounds',
-      { params, signal }
+      { params, signal, timeoutMs: 25000 }
     ).then((data) => {
       const list = Array.isArray(data) ? data : data.items ?? data.grounds ?? [];
       return list.map(normalizeGround);
@@ -416,7 +416,7 @@ export const api = {
   ) =>
     request<{ items?: Array<Record<string, unknown>>; stations?: Array<Record<string, unknown>> }>(
       '/stations/nearby',
-      { params, signal }
+      { params, signal, timeoutMs: 25000 }
     ).then((data) => {
       const list = Array.isArray(data) ? data : data.items ?? data.stations ?? [];
       return list.map(normalizeStation);
@@ -466,6 +466,7 @@ export const api = {
     request<Record<string, unknown>>('/recommendations', {
       params,
       signal,
+      timeoutMs: 30000,
     }).then((raw): RecommendationsResponse => {
       const items = Array.isArray(raw.items)
         ? (raw.items as Array<Record<string, unknown>>).map(normalizeRecommendationItem)
@@ -550,7 +551,11 @@ export const api = {
     params: { latitude?: number; longitude?: number; radius_km?: number } = {},
     signal?: AbortSignal
   ) =>
-    request<Record<string, unknown>>('/analytics/coverage', { params, signal }).then(
+    request<Record<string, unknown>>('/analytics/coverage', {
+      params,
+      signal,
+      timeoutMs: 35000,
+    }).then(
       (raw): AnalyticsCoverageResponse => ({
         total_stations: Number(raw.total_stations ?? 0),
         active_stations:
@@ -566,6 +571,13 @@ export const api = {
               Number(raw.stale_count ?? 0) +
               Number(raw.very_stale_count ?? 0))
         ),
+        fresh_count: typeof raw.fresh_count === 'number' ? raw.fresh_count : undefined,
+        aging_count: typeof raw.aging_count === 'number' ? raw.aging_count : undefined,
+        stale_count: typeof raw.stale_count === 'number' ? raw.stale_count : undefined,
+        very_stale_count: typeof raw.very_stale_count === 'number' ? raw.very_stale_count : undefined,
+        missing_or_unknown_count:
+          typeof raw.missing_or_unknown_count === 'number' ? raw.missing_or_unknown_count : undefined,
+        retention_days: typeof raw.retention_days === 'number' ? raw.retention_days : undefined,
         earliest_observation_at: (raw.earliest_observation_at as string | null) ?? null,
         latest_observation_at: (raw.latest_observation_at as string | null) ?? null,
         stations: Array.isArray(raw.stations)

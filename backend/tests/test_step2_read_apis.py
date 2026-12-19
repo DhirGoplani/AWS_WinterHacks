@@ -266,3 +266,48 @@ def test_locations_grounds_and_stations_api_integration():
     assert pollutants["pm25"] == 45.0
     assert pollutants["no2"] is None
     assert client.get("/api/v1/stations/st_unknown").status_code == 404
+
+
+def test_ground_service_merges_osm_discovery_and_resolves_detail():
+    osm_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            json={
+                "elements": [
+                    {
+                        "type": "way",
+                        "id": 987654,
+                        "center": {"lat": 12.9784, "lon": 77.5996},
+                        "tags": {
+                            "name": "M. Chinnaswamy Stadium",
+                            "sport": "cricket",
+                            "leisure": "stadium",
+                            "addr:city": "Bengaluru",
+                            "addr:state": "Karnataka",
+                        },
+                    }
+                ]
+            },
+        )
+    )
+    osm_provider = OsmOverpassProvider(client=httpx.AsyncClient(transport=osm_transport))
+    app = create_app()
+    ground_svc = GroundService(
+        ground_repo=GroundRepository(table=_FakeTable([])),
+        discovery_provider=osm_provider,
+    )
+    app.dependency_overrides[get_ground_service] = lambda: ground_svc
+
+    client = TestClient(app)
+    resp = client.get("/api/v1/grounds?latitude=12.9716&longitude=77.5946&radius_km=10")
+    assert resp.status_code == 200
+    items = resp.json()["data"]["items"]
+    assert len(items) == 1
+    assert items[0]["ground_id"] == "grd_osm_way_987654"
+    assert items[0]["ground_name"] == "M. Chinnaswamy Stadium"
+    assert items[0]["access_type"] == "unknown"
+
+    detail = client.get("/api/v1/grounds/grd_osm_way_987654")
+    assert detail.status_code == 200
+    assert detail.json()["data"]["city"] == "Bengaluru"
+    assert detail.json()["data"]["source_reference"] == "osm:way/987654"

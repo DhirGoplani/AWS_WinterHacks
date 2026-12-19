@@ -1,17 +1,24 @@
 """Ground discovery, search, filtering, and detail retrieval service."""
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from typing import Any
 
 from fastapi import status
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
+from app.providers.ground_discovery.base import GroundDiscoveryProvider
+from app.providers.ground_discovery.osm import OsmOverpassProvider
 from app.repositories.ground import GroundRepository
 from app.schemas.ground import GroundDetail, GroundListData, GroundSummary
 from app.services.geo import decode_cursor, deduplicate_grounds, encode_cursor
 from app.utils.geohash import search_cells
 from app.utils.haversine import haversine_km, validate_coordinates
+
+logger = logging.getLogger(__name__)
 
 
 class GroundService:
@@ -20,10 +27,104 @@ class GroundService:
     def __init__(
         self,
         ground_repo: GroundRepository | None = None,
+        discovery_provider: GroundDiscoveryProvider | None = None,
         settings: Settings | None = None,
+        osm_cache_ttl_seconds: int = 600,
     ) -> None:
         self.settings = settings or get_settings()
         self.ground_repo = ground_repo or GroundRepository(settings=self.settings)
+        if discovery_provider is not None:
+            self.discovery_provider: GroundDiscoveryProvider | None = discovery_provider
+        elif getattr(self.ground_repo, "_table", None) is None:
+            self.discovery_provider = OsmOverpassProvider(settings=self.settings)
+        else:
+            self.discovery_provider = None
+        self._osm_cache_ttl_seconds = osm_cache_ttl_seconds
+        self._osm_region_cache: dict[tuple[float, float, float], tuple[float, list[dict[str, Any]]]] = {}
+        self._inflight_discovery: dict[tuple[float, float, float], asyncio.Task[list[dict[str, Any]]]] = {}
+        self._discovered_by_id: dict[str, dict[str, Any]] = {}
+        self._persisted_ids: set[str] = set()
+
+    async def _discover_osm(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
+        if self.discovery_provider is None:
+            return []
+
+        key = (round(latitude, 2), round(longitude, 2), round(radius_km, 1))
+        now = time.monotonic()
+        cached = self._osm_region_cache.get(key)
+        if cached is not None and (now - cached[0]) < self._osm_cache_ttl_seconds:
+            return list(cached[1])
+
+        task = self._inflight_discovery.get(key)
+        if task is None:
+            task = asyncio.create_task(self.discovery_provider.discover(latitude, longitude, radius_km))
+            self._inflight_discovery[key] = task
+
+        try:
+            items = await task
+        except Exception as exc:
+            logger.warning("OSM ground discovery failed for (%s, %s, %s): %s", latitude, longitude, radius_km, exc)
+            return []
+        finally:
+            if self._inflight_discovery.get(key) is task:
+                self._inflight_discovery.pop(key, None)
+
+        self._osm_region_cache[key] = (time.monotonic(), list(items))
+        for item in items:
+            gid = str(item.get("ground_id") or "")
+            if gid:
+                self._discovered_by_id[gid] = item
+        return list(items)
+
+    async def _persist_new_grounds(
+        self, osm_items: list[dict[str, Any]], existing_items: list[dict[str, Any]]
+    ) -> None:
+        if getattr(self.ground_repo, "_table", None) is not None or not osm_items:
+            return
+
+        existing_ids = {str(g.get("ground_id")) for g in existing_items if g.get("ground_id")}
+        existing_refs = {str(g.get("source_reference")) for g in existing_items if g.get("source_reference")}
+
+        to_save: list[dict[str, Any]] = []
+        for item in osm_items:
+            gid = str(item.get("ground_id") or "")
+            ref = str(item.get("source_reference") or "")
+            if not gid or gid in existing_ids or gid in self._persisted_ids:
+                continue
+            if ref and ref in existing_refs:
+                continue
+            to_save.append(item)
+
+        if not to_save:
+            return
+
+        async def _save_one(ground: dict[str, Any]) -> None:
+            try:
+                await self.ground_repo.put_ground(ground)
+                self._persisted_ids.add(str(ground["ground_id"]))
+            except Exception as exc:
+                logger.debug("Skipping DynamoDB persist for ground %s: %s", ground.get("ground_id"), exc)
+
+        await asyncio.gather(*(_save_one(g) for g in to_save[:30]))
+
+    async def discover_candidates(
+        self, latitude: float, longitude: float, radius_km: float
+    ) -> list[dict[str, Any]]:
+        """Combine DynamoDB grounds with live OSM ground discovery, deduplicated."""
+        cells = search_cells(latitude, longitude, radius_km)
+        db_candidates, osm_candidates = await asyncio.gather(
+            self.ground_repo.list_by_geohash_prefixes(cells),
+            self._discover_osm(latitude, longitude, radius_km),
+        )
+        if osm_candidates:
+            await self._persist_new_grounds(osm_candidates, db_candidates)
+        return deduplicate_grounds([*db_candidates, *osm_candidates])
+
+    async def get_ground_raw(self, ground_id: str) -> dict[str, Any] | None:
+        item = await self.ground_repo.get_by_id(ground_id)
+        if item is not None:
+            return item
+        return self._discovered_by_id.get(ground_id)
 
     async def search_grounds(
         self,
@@ -56,9 +157,7 @@ class GroundService:
             if offset < 0:
                 offset = 0
 
-        cells = search_cells(lat, lon, effective_radius)
-        raw_candidates = await self.ground_repo.list_by_geohash_prefixes(cells)
-        deduped = deduplicate_grounds(raw_candidates)
+        deduped = await self.discover_candidates(lat, lon, effective_radius)
 
         matched: list[GroundSummary] = []
         for item in deduped:
@@ -109,7 +208,7 @@ class GroundService:
         return GroundListData(items=page_items, next_cursor=next_cursor)
 
     async def get_ground(self, ground_id: str) -> GroundDetail:
-        item = await self.ground_repo.get_by_id(ground_id)
+        item = await self.get_ground_raw(ground_id)
         if not item:
             raise AppError(
                 code="GROUND_NOT_FOUND",

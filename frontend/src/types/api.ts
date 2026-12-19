@@ -248,6 +248,12 @@ export interface AnalyticsCoverageResponse {
   total_stations: number;
   active_stations?: number;
   total_observations: number;
+  fresh_count?: number;
+  aging_count?: number;
+  stale_count?: number;
+  very_stale_count?: number;
+  missing_or_unknown_count?: number;
+  retention_days?: number;
   range_hours?: number;
   earliest_observation_at?: string | null;
   latest_observation_at?: string | null;

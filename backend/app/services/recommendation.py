@@ -28,9 +28,8 @@ from app.schemas.station import PollutantsPayload
 from app.services.aqi import calculate_cpcb_aqi
 from app.services.confidence import compute_confidence
 from app.services.environment import EnvironmentService, select_primary_station
-from app.services.geo import deduplicate_grounds
+from app.services.ground import GroundService
 from app.utils.datetime_utils import to_utc_iso, utc_now
-from app.utils.geohash import search_cells
 from app.utils.haversine import haversine_km, validate_coordinates
 
 PRACTICE_NOTICE = (
@@ -348,10 +347,16 @@ class RecommendationService:
         self,
         ground_repo: GroundRepository | None = None,
         environment_service: EnvironmentService | None = None,
+        ground_service: GroundService | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.ground_repo = ground_repo or GroundRepository(settings=self.settings)
+        if ground_service is not None:
+            self.ground_service = ground_service
+            self.ground_repo = ground_service.ground_repo
+        else:
+            self.ground_repo = ground_repo or GroundRepository(settings=self.settings)
+            self.ground_service = GroundService(ground_repo=self.ground_repo, settings=self.settings)
         self.environment_service = environment_service or EnvironmentService(settings=self.settings)
 
     async def recommend_for_location(
@@ -376,9 +381,7 @@ class RecommendationService:
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
-        cells = search_cells(lat, lon, effective_radius)
-        raw_candidates = await self.ground_repo.list_by_geohash_prefixes(cells)
-        deduped = deduplicate_grounds(raw_candidates)
+        deduped = await self.ground_service.discover_candidates(lat, lon, effective_radius)
 
         in_radius: list[dict[str, Any]] = []
         for g in deduped:
@@ -394,7 +397,13 @@ class RecommendationService:
             if haversine_km(lat, lon, float(g_lat), float(g_lon)) <= effective_radius:
                 in_radius.append(g)
 
-        eligible_for_io = [g for g in in_radius if _is_eligible_ground(g)]
+        eligible_for_io = sorted(
+            (g for g in in_radius if _is_eligible_ground(g)),
+            key=lambda g: (
+                haversine_km(lat, lon, float(g["latitude"]), float(g["longitude"])),
+                str(g.get("ground_id") or ""),
+            ),
+        )[:25]
         weather_cells: dict[tuple[float, float], tuple[float, float]] = {}
         for g in eligible_for_io:
             cell = (round(float(g["latitude"]), 2), round(float(g["longitude"]), 2))
@@ -415,9 +424,8 @@ class RecommendationService:
 
         evaluations: list[GroundEvaluationInput] = []
         # Include ineligible items from in_radius so rank_recommendations accurately counts excluded_count
-        eligible_ids = {str(g.get("ground_id")) for g in eligible_for_io}
         for g in in_radius:
-            if str(g.get("ground_id")) not in eligible_ids:
+            if not _is_eligible_ground(g):
                 evaluations.append(
                     GroundEvaluationInput(ground=g, stations=[], weather=WeatherAssessment(status="unavailable"))
                 )
@@ -453,7 +461,7 @@ class RecommendationService:
         if user_latitude is not None and user_longitude is not None:
             validate_coordinates(user_latitude, user_longitude)
 
-        ground = await self.ground_repo.get_by_id(ground_id)
+        ground = await self.ground_service.get_ground_raw(ground_id)
         if not ground:
             raise AppError(
                 code="GROUND_NOT_FOUND",

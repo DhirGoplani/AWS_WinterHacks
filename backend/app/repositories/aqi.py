@@ -25,9 +25,16 @@ def is_not_expired(item: dict[str, Any], now_epoch: int | None = None) -> bool:
 class AqiRepository:
     """Data access layer for time-series station pollutant readings."""
 
-    def __init__(self, settings: Settings | None = None, table: Any = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        table: Any = None,
+        latest_cache_ttl_seconds: int = 60,
+    ) -> None:
         self.settings = settings or get_settings()
         self._table = table
+        self._latest_cache_ttl_seconds = latest_cache_ttl_seconds
+        self._latest_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
 
     def _get_table(self):
         if self._table is not None:
@@ -39,17 +46,27 @@ class AqiRepository:
         self, station_id: str, now_epoch: int | None = None
     ) -> dict[str, Any] | None:
         """Fetch newest non-expired observation for a station."""
+        if now_epoch is None and self._latest_cache_ttl_seconds > 0:
+            cached = self._latest_cache.get(station_id)
+            if cached is not None and (time.monotonic() - cached[0]) < self._latest_cache_ttl_seconds:
+                return dict(cached[1]) if cached[1] is not None else None
+
         table = self._get_table()
         resp = table.query(
             KeyConditionExpression=Key("station_id").eq(station_id),
             ScanIndexForward=False,
             Limit=10,
         )
+        result: dict[str, Any] | None = None
         for raw in resp.get("Items", []):
             item = decimal_to_native(raw)
             if is_not_expired(item, now_epoch=now_epoch):
-                return item
-        return None
+                result = item
+                break
+
+        if now_epoch is None and self._latest_cache_ttl_seconds > 0:
+            self._latest_cache[station_id] = (time.monotonic(), result)
+        return dict(result) if result is not None else None
 
     async def get_latest_for_station(
         self, station_id: str, now_epoch: int | None = None

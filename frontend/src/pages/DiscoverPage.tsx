@@ -1,12 +1,13 @@
 import { Compass, MapPin, Search, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useGrounds, useRecommendations } from '../api/hooks';
+import { useGrounds, useNearbyStations, useRecommendations } from '../api/hooks';
 import { LeafletMap, type MapGroundItem } from '../components/LeafletMap';
 import { LocationSearch, type SelectedLocation } from '../components/LocationSearch';
 import { RecommendationCard } from '../components/RecommendationCard';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../components/StateViews';
 import { AssessmentBadge, ConfidenceBadge } from '../components/StatusIndicators';
+import { classifyFreshness } from '../utils/evidence';
 
 const RADIUS_OPTIONS = [2, 5, 10, 20, 50];
 const DURATION_OPTIONS = [30, 60, 90, 120];
@@ -43,6 +44,13 @@ export function DiscoverPage() {
   });
 
   const groundsGeoQuery = useGrounds({
+    latitude: submittedSearch?.location.lat ?? null,
+    longitude: submittedSearch?.location.lon ?? null,
+    radius_km: submittedSearch?.radiusKm ?? radiusKm,
+    enabled: Boolean(submittedSearch),
+  });
+
+  const nearbyStationsQuery = useNearbyStations({
     latitude: submittedSearch?.location.lat ?? null,
     longitude: submittedSearch?.location.lon ?? null,
     radius_km: submittedSearch?.radiusKm ?? radiusKm,
@@ -100,17 +108,39 @@ export function DiscoverPage() {
   }, [data, groundsGeoQuery.data]);
 
   const mapStations = useMemo(() => {
-    if (data?.stations && data.stations.length > 0) return data.stations;
-    if (!data?.recommendations) return [];
-    const seen = new Map<string, NonNullable<(typeof data.recommendations)[0]['nearest_station']>>();
-    for (const r of data.recommendations) {
+    const recStationMeta = new Map<string, NonNullable<NonNullable<typeof data>['recommendations'][0]['nearest_station']>>();
+    for (const r of data?.recommendations ?? []) {
       const st = r.nearest_station ?? r.ground.nearest_station;
-      if (st && st.lat != null && st.lon != null && !seen.has(st.station_id)) {
-        seen.set(st.station_id, st);
+      if (st && !recStationMeta.has(st.station_id)) {
+        recStationMeta.set(st.station_id, st);
       }
     }
-    return Array.from(seen.values());
-  }, [data]);
+
+    if (nearbyStationsQuery.data && nearbyStationsQuery.data.length > 0) {
+      return nearbyStationsQuery.data.map((st) => {
+        const meta = recStationMeta.get(st.station_id);
+        return meta ? { ...st, aqi: st.aqi ?? meta.aqi, aqi_category: st.aqi_category ?? meta.aqi_category } : st;
+      });
+    }
+
+    if (data?.stations && data.stations.length > 0) return data.stations;
+    return Array.from(recStationMeta.values()).filter((st) => st.lat != null && st.lon != null);
+  }, [data, nearbyStationsQuery.data]);
+
+  const stationCoverageSummary = useMemo(() => {
+    if (data?.station_coverage) return data.station_coverage;
+    if (nearbyStationsQuery.data && nearbyStationsQuery.data.length > 0) {
+      const freshStations = nearbyStationsQuery.data.filter(
+        (st) => classifyFreshness(st.last_observed_at, st.reading_age_minutes, st.freshness) === 'fresh'
+      ).length;
+      return {
+        stations_found: nearbyStationsQuery.data.length,
+        fresh_stations: freshStations,
+        nearest_station_km: nearbyStationsQuery.data[0]?.distance_km ?? null,
+      };
+    }
+    return null;
+  }, [data?.station_coverage, nearbyStationsQuery.data]);
 
   const bestCandidate = data?.best_candidate ?? data?.recommendations?.[0] ?? null;
 
@@ -339,14 +369,14 @@ export function DiscoverPage() {
 
             <div className="cp-card-sage p-5">
               <p className="text-[13px] font-medium text-[var(--text-secondary)]">Nearby Station Coverage</p>
-              {data.station_coverage ? (
+              {stationCoverageSummary ? (
                 <>
                   <p className="mt-1.5 font-editorial cp-data-value text-[var(--text-heading)]">
-                    {data.station_coverage.stations_found}
+                    {stationCoverageSummary.stations_found}
                   </p>
                   <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-                    {data.station_coverage.fresh_stations != null
-                      ? `${data.station_coverage.fresh_stations} fresh`
+                    {stationCoverageSummary.fresh_stations != null
+                      ? `${stationCoverageSummary.fresh_stations} fresh`
                       : 'Monitoring stations in area'}
                   </p>
                 </>

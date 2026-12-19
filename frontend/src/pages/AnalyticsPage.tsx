@@ -221,16 +221,44 @@ export function AnalyticsPage() {
             </p>
           </div>
           <div className="cp-card-sage p-4">
-            <p className="text-[13px] text-[var(--text-secondary)]">Earliest Observation</p>
-            <p className="mt-1.5 text-[15px] font-semibold text-[var(--text-main)]">
-              {formatTimestamp(coverage.earliest_observation_at)}
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              {coverage.earliest_observation_at ? 'Earliest Observation' : 'Fresh & Aging'}
             </p>
+            {coverage.earliest_observation_at ? (
+              <p className="mt-1.5 text-[15px] font-semibold text-[var(--text-main)]">
+                {formatTimestamp(coverage.earliest_observation_at)}
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 font-editorial cp-data-value text-[var(--text-heading)]">
+                  {(coverage.fresh_count ?? 0) + (coverage.aging_count ?? 0)}
+                </p>
+                <p className="text-[13px] text-[var(--text-secondary)] tabular-nums">
+                  {coverage.fresh_count ?? 0} fresh · {coverage.aging_count ?? 0} aging
+                </p>
+              </>
+            )}
           </div>
           <div className="cp-card p-4">
-            <p className="text-[13px] text-[var(--text-secondary)]">Latest Observation</p>
-            <p className="mt-1.5 text-[15px] font-semibold text-[var(--text-main)]">
-              {formatTimestamp(coverage.latest_observation_at)}
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              {coverage.latest_observation_at ? 'Latest Observation' : 'Stale / Missing'}
             </p>
+            {coverage.latest_observation_at ? (
+              <p className="mt-1.5 text-[15px] font-semibold text-[var(--text-main)]">
+                {formatTimestamp(coverage.latest_observation_at)}
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 font-editorial cp-data-value text-[var(--text-heading)]">
+                  {(coverage.stale_count ?? 0) +
+                    (coverage.very_stale_count ?? 0) +
+                    (coverage.missing_or_unknown_count ?? 0)}
+                </p>
+                <p className="text-[13px] text-[var(--text-secondary)] tabular-nums">
+                  {coverage.very_stale_count ?? 0} very stale · {coverage.retention_days ?? 7}d window
+                </p>
+              </>
+            )}
           </div>
         </section>
       ) : null}
