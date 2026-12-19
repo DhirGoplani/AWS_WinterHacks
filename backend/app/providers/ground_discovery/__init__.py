@@ -1,0 +1,1 @@
+"""Ground discovery provider adapters."""
