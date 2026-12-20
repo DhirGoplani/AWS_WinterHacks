@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # External providers
     weather_provider: str = "open_meteo"
     weather_api_key: str = ""
+    enable_meteo_aqi_fallback: bool = False
     geocoding_provider: str = "nominatim"
     geocoding_api_key: str = ""
     provider_timeout_seconds: float = 8.0

@@ -1,6 +1,7 @@
 """Repository for the `grounds` DynamoDB table (Section 4.2)."""
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -25,6 +26,7 @@ class GroundRepository:
         self._cache_ttl_seconds = cache_ttl_seconds
         self._cached_all: list[dict[str, Any]] | None = None
         self._cached_at: float = 0.0
+        self._cache_lock = threading.Lock()
 
     def _get_table(self):
         if self._table is not None:
@@ -50,10 +52,14 @@ class GroundRepository:
         now = time.monotonic()
         if self._cached_all is not None and (now - self._cached_at) < self._cache_ttl_seconds:
             return list(self._cached_all)
-        items = self._scan_all_sync()
-        self._cached_all = items
-        self._cached_at = now
-        return list(items)
+        with self._cache_lock:
+            now = time.monotonic()
+            if self._cached_all is not None and (now - self._cached_at) < self._cache_ttl_seconds:
+                return list(self._cached_all)
+            items = self._scan_all_sync()
+            self._cached_all = items
+            self._cached_at = time.monotonic()
+            return list(items)
 
     def get_by_id_sync(self, ground_id: str) -> dict[str, Any] | None:
         table = self._get_table()
@@ -93,15 +99,16 @@ class GroundRepository:
     async def list_pending(self) -> list[dict[str, Any]]:
         return await run_ddb(self.list_pending_sync)
 
-    def put_ground_sync(self, item: dict[str, Any]) -> dict[str, Any]:
+    def put_ground_sync(self, item: dict[str, Any], *, invalidate: bool = True) -> dict[str, Any]:
         table = self._get_table()
         ddb_item = native_to_decimal(item)
         table.put_item(Item=ddb_item)
-        self.invalidate_cache()
+        if invalidate:
+            self.invalidate_cache()
         return decimal_to_native(ddb_item)
 
-    async def put_ground(self, item: dict[str, Any]) -> dict[str, Any]:
-        return await run_ddb(self.put_ground_sync, item)
+    async def put_ground(self, item: dict[str, Any], *, invalidate: bool = True) -> dict[str, Any]:
+        return await run_ddb(self.put_ground_sync, item, invalidate=invalidate)
 
     def update_ground_sync(self, ground_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         clean = {k: v for k, v in updates.items() if v is not None}

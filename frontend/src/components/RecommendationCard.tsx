@@ -44,18 +44,27 @@ export function RecommendationCard({
   return (
     <article
       onClick={onSelect}
-      className={`cp-card-interactive p-5 ${
+      className={`group cp-card-interactive p-5 ${
         selected
           ? '!border-[var(--accent-primary)] !bg-[var(--bg-sage)] ring-1 ring-[var(--accent-primary)]/30'
-          : ''
+          : item.rank === 1
+            ? 'border-[var(--border-strong)]/80'
+            : ''
       } ${onSelect ? 'cursor-pointer' : ''}`}
     >
       {/* Top Row: Rank, Ground Name, Assessment & AQI */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded-lg bg-[var(--accent-primary)] px-2.5 py-0.5 text-xs font-semibold text-[var(--text-on-accent)] tabular-nums">
-              #{item.rank}
+            <span
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                item.rank === 1
+                  ? 'bg-[var(--accent-terracotta)] text-white shadow-2xs'
+                  : 'bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+              }`}
+            >
+              <span>#{item.rank}</span>
+              {item.rank === 1 && <span className="font-medium opacity-95">Top Pick</span>}
             </span>
             {ground.ground_type && (
               <span className="text-xs font-medium text-[var(--text-secondary)] capitalize">
@@ -204,7 +213,7 @@ export function RecommendationCard({
           className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-primary)] hover:text-[var(--accent-terracotta)] transition-colors"
         >
           <span>View Details</span>
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowRight className="h-3.5 w-3.5 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
         </Link>
       </div>
     </article>

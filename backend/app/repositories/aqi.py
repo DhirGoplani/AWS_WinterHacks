@@ -1,6 +1,7 @@
 """Repository for `aqi_readings` DynamoDB table with TTL enforcement (Section 4.1 & 4.6)."""
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -35,6 +36,7 @@ class AqiRepository:
         self._table = table
         self._latest_cache_ttl_seconds = latest_cache_ttl_seconds
         self._latest_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self._inflight_latest: dict[str, asyncio.Task[dict[str, Any] | None]] = {}
 
     def _get_table(self):
         if self._table is not None:
@@ -71,7 +73,24 @@ class AqiRepository:
     async def get_latest_for_station(
         self, station_id: str, now_epoch: int | None = None
     ) -> dict[str, Any] | None:
-        return await run_ddb(self.get_latest_for_station_sync, station_id, now_epoch)
+        if now_epoch is not None:
+            return await run_ddb(self.get_latest_for_station_sync, station_id, now_epoch)
+
+        if self._latest_cache_ttl_seconds > 0:
+            cached = self._latest_cache.get(station_id)
+            if cached is not None and (time.monotonic() - cached[0]) < self._latest_cache_ttl_seconds:
+                return dict(cached[1]) if cached[1] is not None else None
+
+        task = self._inflight_latest.get(station_id)
+        if task is None:
+            task = asyncio.create_task(run_ddb(self.get_latest_for_station_sync, station_id, None))
+            self._inflight_latest[station_id] = task
+        try:
+            res = await task
+            return dict(res) if res is not None else None
+        finally:
+            if self._inflight_latest.get(station_id) is task:
+                self._inflight_latest.pop(station_id, None)
 
     def get_history_sync(
         self,
