@@ -1,7 +1,7 @@
 import { ArrowRight, Award, Compass, Loader2, MapPin, Radio, Search, ShieldCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useGrounds, useNearbyStations, useRecommendations } from '../api/hooks';
+import { useNearbyStations, useRecommendations } from '../api/hooks';
 import { LeafletMap, type MapGroundItem } from '../components/LeafletMap';
 import { LocationSearch, type SelectedLocation } from '../components/LocationSearch';
 import { RecommendationCard } from '../components/RecommendationCard';
@@ -36,10 +36,32 @@ export function DiscoverPage() {
   } | null>(null);
 
   const [selectedGroundId, setSelectedGroundId] = useState<string | null>(null);
+  const [showMapPicker, setShowMapPicker] = useState<boolean>(false);
 
   const activeDuration = customDuration.trim()
     ? Number(customDuration.trim())
     : durationMinutes;
+
+  const resolvedDuration =
+    Number.isFinite(activeDuration) &&
+    Number.isInteger(activeDuration) &&
+    activeDuration >= 15 &&
+    activeDuration <= 360
+      ? activeDuration
+      : durationMinutes;
+
+  const applyLocationSearch = (coords: SelectedLocation, nextRadius = radiusKm) => {
+    setPendingLocation(coords);
+    setInputError(null);
+    setDurationError(null);
+    setSelectedGroundId(null);
+    setShowMapPicker(false);
+    setSubmittedSearch({
+      location: coords,
+      radiusKm: nextRadius,
+      durationMinutes: resolvedDuration,
+    });
+  };
 
   const { data, isLoading, isFetching, isError, error, refetch } = useRecommendations({
     latitude: submittedSearch?.location.lat ?? null,
@@ -47,13 +69,6 @@ export function DiscoverPage() {
     radius_km: submittedSearch?.radiusKm ?? radiusKm,
     duration_minutes: submittedSearch?.durationMinutes ?? durationMinutes,
     label: submittedSearch?.location.label,
-    enabled: Boolean(submittedSearch),
-  });
-
-  const groundsGeoQuery = useGrounds({
-    latitude: submittedSearch?.location.lat ?? null,
-    longitude: submittedSearch?.location.lon ?? null,
-    radius_km: submittedSearch?.radiusKm ?? radiusKm,
     enabled: Boolean(submittedSearch),
   });
 
@@ -94,25 +109,17 @@ export function DiscoverPage() {
 
   const mapGrounds: MapGroundItem[] = useMemo(() => {
     if (!data?.recommendations) return [];
-    const coordMap = new Map(
-      (groundsGeoQuery.data ?? []).map((g) => [g.ground_id, { lat: g.lat, lon: g.lon }])
-    );
     return data.recommendations
-      .map((rec) => {
-        const coords = coordMap.get(rec.ground.ground_id);
-        const lat = rec.ground.lat || coords?.lat || 0;
-        const lon = rec.ground.lon || coords?.lon || 0;
-        return {
-          ground: { ...rec.ground, lat, lon },
-          aqi: rec.aqi ?? rec.ground.aqi,
-          aqiCategory: rec.aqi_category ?? rec.ground.aqi_category,
-          confidenceScore: rec.confidence_score ?? rec.ground.confidence_score,
-          confidenceLevel: rec.confidence_level ?? rec.ground.confidence_level,
-          rank: rec.rank,
-        };
-      })
+      .map((rec) => ({
+        ground: rec.ground,
+        aqi: rec.aqi ?? rec.ground.aqi,
+        aqiCategory: rec.aqi_category ?? rec.ground.aqi_category,
+        confidenceScore: rec.confidence_score ?? rec.ground.confidence_score,
+        confidenceLevel: rec.confidence_level ?? rec.ground.confidence_level,
+        rank: rec.rank,
+      }))
       .filter((item) => item.ground.lat !== 0 && item.ground.lon !== 0);
-  }, [data, groundsGeoQuery.data]);
+  }, [data]);
 
   const mapStations = useMemo(() => {
     const recStationMeta = new Map<string, NonNullable<NonNullable<typeof data>['recommendations'][0]['nearest_station']>>();
@@ -198,16 +205,7 @@ export function DiscoverPage() {
                         <button
                           key={city.label}
                           type="button"
-                          onClick={() => {
-                            setPendingLocation(city);
-                            setInputError(null);
-                            setSelectedGroundId(null);
-                            setSubmittedSearch({
-                              location: city,
-                              radiusKm,
-                              durationMinutes: activeDuration,
-                            });
-                          }}
+                          onClick={() => applyLocationSearch(city)}
                           className={`rounded-full border px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                             isActive
                               ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
@@ -218,6 +216,21 @@ export function DiscoverPage() {
                         </button>
                       );
                     })}
+                    {!submittedSearch && (
+                      <button
+                        type="button"
+                        aria-expanded={showMapPicker}
+                        onClick={() => setShowMapPicker((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                          showMapPicker
+                            ? 'border-[var(--accent-terracotta)] bg-[var(--accent-terracotta)] text-white'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--accent-terracotta)] hover:bg-[var(--bg-sage)]'
+                        }`}
+                      >
+                        <MapPin className="h-3 w-3" aria-hidden="true" />
+                        <span>{showMapPicker ? 'Hide Map Picker' : 'Pick on Map'}</span>
+                      </button>
+                    )}
                   </div>
                   {inputError && (
                     <p className="mt-1.5 text-xs text-[var(--badge-sev-text)]" role="alert">
@@ -237,7 +250,16 @@ export function DiscoverPage() {
                     <select
                       id="discover-radius"
                       value={radiusKm}
-                      onChange={(e) => setRadiusKm(Number(e.target.value))}
+                      onChange={(e) => {
+                        const nextRadius = Number(e.target.value);
+                        setRadiusKm(nextRadius);
+                        if (submittedSearch) {
+                          setSubmittedSearch({
+                            ...submittedSearch,
+                            radiusKm: nextRadius,
+                          });
+                        }
+                      }}
                       className="cp-input h-10 w-full px-3 text-sm"
                     >
                       {RADIUS_OPTIONS.map((r) => (
@@ -346,34 +368,62 @@ export function DiscoverPage() {
       </section>
 
       {/* Initial State Before Search */}
-      {!submittedSearch && (
-        <EmptyState
-          icon={<Compass className="h-5 w-5" />}
-          title="Select a location to evaluate nearby cricket grounds"
-          description="Search for a city or neighborhood above, or use your current location to view ranked ground recommendations, monitoring station evidence, and live map coverage."
-        />
-      )}
+      {!submittedSearch &&
+        (showMapPicker ? (
+          <section aria-label="Mark location on map" className="space-y-3 cp-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+              <div>
+                <h2 className="cp-section-title text-[var(--text-heading)]">
+                  Mark Location on Map
+                </h2>
+                <p className="text-[13px] text-[var(--text-secondary)]">
+                  Click anywhere on the map to drop your pin and get cricket ground suggestions within {radiusKm} km.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMapPicker(false)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              >
+                Close Map Picker
+              </button>
+            </div>
+            <LeafletMap
+              grounds={[]}
+              stations={[]}
+              center={pendingLocation}
+              radiusKm={radiusKm}
+              onLocateUser={(coords) => applyLocationSearch(coords)}
+              onPickLocation={(coords) => applyLocationSearch(coords)}
+              heightClass="h-[420px] lg:h-[500px]"
+            />
+          </section>
+        ) : (
+          <EmptyState
+            icon={<Compass className="h-5 w-5" />}
+            title="Select a location to evaluate nearby cricket grounds"
+            description="Search for a city above, use your current location, or drop a pin anywhere on the map to view ranked ground recommendations."
+            action={
+              <button
+                type="button"
+                onClick={() => setShowMapPicker(true)}
+                className="cp-btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-medium cursor-pointer"
+              >
+                <MapPin className="h-4 w-4" aria-hidden="true" />
+                <span>Mark Location on Map</span>
+              </button>
+            }
+          />
+        ))}
 
-      {/* Mutually Exclusive Loading / Error / Results States */}
-      {submittedSearch && isLoading ? (
-        <div className="space-y-4">
-          <div className="cp-panel-sage flex items-center gap-2.5 px-4 py-3 text-sm text-[var(--text-main)]">
-            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
-            <span>
-              Discovering cricket grounds and live air-quality telemetry near{' '}
-              <strong className="font-semibold">{submittedSearch.location.label}</strong>…
-            </span>
-          </div>
-          <CardSkeleton rows={3} />
-        </div>
-      ) : submittedSearch && isError ? (
-        <ErrorBanner error={error} onRetry={() => refetch()} />
-      ) : submittedSearch && data ? (
+      {/* Active Search: Keep Map Mounted Across Loading / Empty / Results States */}
+      {submittedSearch ? (
         <>
-          <section
-            aria-label="Recommendation overview"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 cp-fade-in"
-          >
+          {data && (
+            <section
+              aria-label="Recommendation overview"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 cp-fade-in"
+            >
             <div className="cp-card-sage p-5 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[13px] font-medium text-[var(--text-secondary)]">Available Grounds</p>
@@ -472,65 +522,104 @@ export function DiscoverPage() {
               )}
             </div>
           </section>
-
-          {data.recommendations.length === 0 ? (
-            <EmptyState
-              icon={<MapPin className="h-5 w-5" />}
-              title="No cricket grounds found in this radius"
-              description={`No grounds matched within ${data.radius_km} km of ${submittedSearch.location.label}. Try expanding the search radius or choosing a nearby city.`}
-            />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 space-y-4">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
-                  <h2 className="cp-section-title text-[var(--text-heading)]">
-                    Ranked Recommendations ({data.recommendations.length})
-                  </h2>
-                  {data.generated_at && (
-                    <span className="text-[13px] text-[var(--text-secondary)]">
-                      Updated{' '}
-                      {new Date(data.generated_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  )}
-                </div>
-
-                {data.recommendations.map((item) => (
-                  <RecommendationCard
-                    key={item.ground.ground_id}
-                    item={item}
-                    selected={selectedGroundId === item.ground.ground_id}
-                    onSelect={() => setSelectedGroundId(item.ground.ground_id)}
-                  />
-                ))}
-              </div>
-
-              <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-3">
-                <h2 className="cp-section-title text-[var(--text-heading)] border-b border-[var(--border-subtle)] pb-2.5">
-                  Map Preview
-                </h2>
-                <LeafletMap
-                  grounds={mapGrounds}
-                  stations={mapStations}
-                  center={submittedSearch.location}
-                  selectedGroundId={selectedGroundId}
-                  onSelectGround={(id) => setSelectedGroundId(id)}
-                  onOpenGroundDetails={(id) => navigate(`/grounds/${encodeURIComponent(id)}`)}
-                  onLocateUser={(coords) => {
-                    setPendingLocation(coords);
-                    setSubmittedSearch({
-                      location: coords,
-                      radiusKm,
-                      durationMinutes: activeDuration,
-                    });
-                  }}
-                  heightClass="h-[420px] lg:h-[520px]"
-                />
-              </div>
-            </div>
           )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 space-y-4">
+              {isLoading ? (
+                <div className="space-y-4">
+                  <div className="cp-panel-sage flex items-center gap-2.5 px-4 py-3 text-sm text-[var(--text-main)]">
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
+                    <span>
+                      Discovering cricket grounds and live air-quality telemetry near{' '}
+                      <strong className="font-semibold">{submittedSearch.location.label}</strong>…
+                    </span>
+                  </div>
+                  <CardSkeleton rows={3} />
+                </div>
+              ) : isError ? (
+                <ErrorBanner error={error} onRetry={() => refetch()} />
+              ) : data && data.recommendations.length === 0 ? (
+                <EmptyState
+                  icon={<MapPin className="h-5 w-5" />}
+                  title="No cricket grounds found in this radius"
+                  description={`No grounds matched within ${data.radius_km} km of ${submittedSearch.location.label}. Drag the pin on the map, click another spot, or expand your search radius.`}
+                  action={
+                    submittedSearch.radiusKm < 50 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRadiusKm(50);
+                          setSubmittedSearch({
+                            ...submittedSearch,
+                            radiusKm: 50,
+                          });
+                        }}
+                        className="cp-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium cursor-pointer"
+                      >
+                        <span>Expand radius to 50 km</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : data ? (
+                <>
+                  <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+                    <h2 className="cp-section-title text-[var(--text-heading)]">
+                      Ranked Recommendations ({data.recommendations.length})
+                    </h2>
+                    {isFetching ? (
+                      <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--accent-terracotta)]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>Updating…</span>
+                      </span>
+                    ) : data.generated_at ? (
+                      <span className="text-[13px] text-[var(--text-secondary)]">
+                        Updated{' '}
+                        {new Date(data.generated_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {data.recommendations.map((item) => (
+                    <RecommendationCard
+                      key={item.ground.ground_id}
+                      item={item}
+                      selected={selectedGroundId === item.ground.ground_id}
+                      onSelect={() => setSelectedGroundId(item.ground.ground_id)}
+                    />
+                  ))}
+                </>
+              ) : null}
+            </div>
+
+            <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-3">
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+                <h2 className="cp-section-title text-[var(--text-heading)]">
+                  Interactive Map
+                </h2>
+                <span className="text-[12px] text-[var(--text-secondary)]">
+                  Click or drag pin
+                </span>
+              </div>
+              <LeafletMap
+                grounds={mapGrounds}
+                stations={mapStations}
+                center={submittedSearch.location}
+                radiusKm={submittedSearch.radiusKm}
+                selectedGroundId={selectedGroundId}
+                onSelectGround={(id) => setSelectedGroundId(id)}
+                onOpenGroundDetails={(id) => navigate(`/grounds/${encodeURIComponent(id)}`)}
+                onLocateUser={(coords) => applyLocationSearch(coords)}
+                onPickLocation={(coords) => applyLocationSearch(coords)}
+                isUpdating={isFetching}
+                heightClass="h-[420px] lg:h-[520px]"
+              />
+            </div>
+          </div>
         </>
       ) : null}
     </div>

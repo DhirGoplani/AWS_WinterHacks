@@ -239,6 +239,8 @@ def test_recommendations_endpoints_and_validation():
     assert len(items) == 2
     assert items[0]["rank"] == 1
     assert items[0]["ground"]["ground_id"] == "grd_fresh"
+    assert items[0]["ground"]["latitude"] == 22.721
+    assert items[0]["ground"]["longitude"] == 75.86
     assert items[0]["assessment"]["status"] == "recommended_option"
     assert items[0]["confidence"]["level"] == "high"
     assert len(items[0]["assessment"]["reasons"]) >= 1

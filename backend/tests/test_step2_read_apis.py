@@ -345,3 +345,45 @@ def test_ground_repository_sets_geohash_prefix_on_put():
     repo.put_ground_sync({"ground_id": "x", "latitude": 22.72, "longitude": 75.86})
     assert table.saved["geohash"] == gh_encode(22.72, 75.86, 6)
     assert table.saved["geohash_prefix"] == table.saved["geohash"][:4]
+
+
+@pytest.mark.anyio
+async def test_ground_service_reuses_covering_osm_region_cache():
+    calls = 0
+
+    def _handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "elements": [
+                    {
+                        "type": "way",
+                        "id": 111,
+                        "center": {"lat": 12.9784, "lon": 77.5996},
+                        "tags": {"name": "M. Chinnaswamy Stadium", "sport": "cricket", "leisure": "stadium"},
+                    }
+                ]
+            },
+        )
+
+    osm_provider = OsmOverpassProvider(client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)))
+    svc = GroundService(
+        ground_repo=GroundRepository(table=_FakeTable([])),
+        discovery_provider=osm_provider,
+    )
+
+    first = await svc.search_grounds(latitude=12.9716, longitude=77.5946, radius_km=15.0)
+    assert len(first.items) == 1
+    assert calls == 1
+
+    # Shifted pin inside the already-cached 15 km circle should hit cache with 0 extra provider calls
+    second = await svc.search_grounds(latitude=12.985, longitude=77.605, radius_km=5.0)
+    assert len(second.items) == 1
+    assert calls == 1
+
+    # Radius exceeding cached coverage triggers a fresh fetch
+    third = await svc.search_grounds(latitude=12.985, longitude=77.605, radius_km=25.0)
+    assert len(third.items) == 1
+    assert calls == 2

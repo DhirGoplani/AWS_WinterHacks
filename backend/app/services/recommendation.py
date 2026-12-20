@@ -225,6 +225,8 @@ def evaluate_ground(
         ground=RecommendationGroundInfo(
             ground_id=str(g["ground_id"]),
             ground_name=str(g["ground_name"]),
+            latitude=g_lat,
+            longitude=g_lon,
             distance_km=user_distance_km,
             ground_type=ground_type,
             access_type=access_type,

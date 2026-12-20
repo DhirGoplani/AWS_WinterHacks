@@ -1,6 +1,7 @@
 """OpenStreetMap Overpass adapter for cricket ground discovery (Section 6.1 & 6.2)."""
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any
 
@@ -43,6 +44,17 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
     def __init__(self, settings: Settings | None = None, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings or get_settings()
         self._client = client
+        self._shared_client: httpx.AsyncClient | None = None
+
+    def _get_client(self, timeout_sec: float) -> httpx.AsyncClient:
+        if self._client is not None:
+            return self._client
+        if self._shared_client is None or self._shared_client.is_closed:
+            self._shared_client = httpx.AsyncClient(
+                timeout=timeout_sec,
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+            )
+        return self._shared_client
 
     async def _discover_nominatim_fallback(
         self, latitude: float, longitude: float, radius_km: float, headers: dict[str, str]
@@ -52,88 +64,98 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
         d_lon = radius_km / (111.0 * cos_lat)
         viewbox = f"{longitude - d_lon:.4f},{latitude + d_lat:.4f},{longitude + d_lon:.4f},{latitude - d_lat:.4f}"
         now_iso = to_utc_iso(utc_now())
+        client = self._get_client(3.5)
+
+        async def _fetch_term(term: str) -> list[dict[str, Any]]:
+            try:
+                resp = await client.get(
+                    NOMINATIM_SEARCH_URL,
+                    params={
+                        "q": term,
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "limit": 25,
+                        "viewbox": viewbox,
+                        "bounded": 1,
+                    },
+                    headers=headers,
+                    timeout=3.5,
+                )
+                if resp.status_code != 200:
+                    return []
+                data = resp.json()
+                return data if isinstance(data, list) else []
+            except (httpx.HTTPError, ValueError):
+                return []
+
+        batches = await asyncio.gather(
+            _fetch_term("cricket ground"),
+            _fetch_term("cricket stadium"),
+        )
+
         results: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-
-        async with httpx.AsyncClient(timeout=4.0) as client:
-            for term in ("cricket ground", "cricket stadium"):
-                try:
-                    resp = await client.get(
-                        NOMINATIM_SEARCH_URL,
-                        params={
-                            "q": term,
-                            "format": "jsonv2",
-                            "addressdetails": 1,
-                            "limit": 25,
-                            "viewbox": viewbox,
-                            "bounded": 1,
-                        },
-                        headers=headers,
-                    )
-                    if resp.status_code != 200:
-                        continue
-                    for item in resp.json():
-                        osm_type = str(item.get("osm_type") or "node")
-                        osm_id = str(item.get("osm_id") or item.get("place_id") or "")
-                        raw_name = str(item.get("name") or "").strip()
-                        if not osm_id or not raw_name:
-                            continue
-                        category = str(item.get("category") or "").lower()
-                        if category in _EXCLUDED_NOMINATIM_CATEGORIES:
-                            continue
-                        gid = f"grd_osm_{osm_type}_{osm_id}"
-                        if gid in seen_ids:
-                            continue
-                        seen_ids.add(gid)
-                        lat_f, lon_f = float(item["lat"]), float(item["lon"])
-                        addr = item.get("address") or {}
-                        locality = (
-                            addr.get("neighbourhood")
-                            or addr.get("suburb")
-                            or addr.get("city_district")
-                            or addr.get("town")
-                        )
-                        name = (
-                            f"{raw_name} ({locality})"
-                            if raw_name.lower() in ("cricket ground", "cricket pitch") and locality
-                            else raw_name
-                        )
-                        g_type = (
-                            "stadium"
-                            if "stadium" in str(item.get("type") or "").lower() or "stadium" in name.lower()
-                            else "cricket_ground"
-                        )
-                        results.append(
-                            {
-                                "ground_id": gid,
-                                "ground_name": name,
-                                "description": None,
-                                "address": item.get("display_name"),
-                                "city": addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district"),
-                                "state": addr.get("state"),
-                                "pincode": addr.get("postcode"),
-                                "latitude": round(lat_f, 6),
-                                "longitude": round(lon_f, 6),
-                                "geohash": geohash_encode(lat_f, lon_f, precision=6),
-                                "ground_type": g_type,
-                                "access_type": "unknown",
-                                "access_verified": False,
-                                "surface_type": None,
-                                "source_type": "osm",
-                                "source_reference": f"osm:{osm_type}/{osm_id}",
-                                "verification_status": "pending",
-                                "created_at": now_iso,
-                                "updated_at": now_iso,
-                            }
-                        )
-                except httpx.HTTPError:
+        for batch in batches:
+            for item in batch:
+                osm_type = str(item.get("osm_type") or "node")
+                osm_id = str(item.get("osm_id") or item.get("place_id") or "")
+                raw_name = str(item.get("name") or "").strip()
+                if not osm_id or not raw_name:
                     continue
+                category = str(item.get("category") or "").lower()
+                if category in _EXCLUDED_NOMINATIM_CATEGORIES:
+                    continue
+                gid = f"grd_osm_{osm_type}_{osm_id}"
+                if gid in seen_ids:
+                    continue
+                seen_ids.add(gid)
+                lat_f, lon_f = float(item["lat"]), float(item["lon"])
+                addr = item.get("address") or {}
+                locality = (
+                    addr.get("neighbourhood")
+                    or addr.get("suburb")
+                    or addr.get("city_district")
+                    or addr.get("town")
+                )
+                name = (
+                    f"{raw_name} ({locality})"
+                    if raw_name.lower() in ("cricket ground", "cricket pitch") and locality
+                    else raw_name
+                )
+                g_type = (
+                    "stadium"
+                    if "stadium" in str(item.get("type") or "").lower() or "stadium" in name.lower()
+                    else "cricket_ground"
+                )
+                results.append(
+                    {
+                        "ground_id": gid,
+                        "ground_name": name,
+                        "description": None,
+                        "address": item.get("display_name"),
+                        "city": addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district"),
+                        "state": addr.get("state"),
+                        "pincode": addr.get("postcode"),
+                        "latitude": round(lat_f, 6),
+                        "longitude": round(lon_f, 6),
+                        "geohash": geohash_encode(lat_f, lon_f, precision=6),
+                        "ground_type": g_type,
+                        "access_type": "unknown",
+                        "access_verified": False,
+                        "surface_type": None,
+                        "source_type": "osm",
+                        "source_reference": f"osm:{osm_type}/{osm_id}",
+                        "verification_status": "pending",
+                        "created_at": now_iso,
+                        "updated_at": now_iso,
+                    }
+                )
         return results
 
     async def discover(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
         radius_m = int(max(500, min(radius_km, self.settings.max_search_radius_km) * 1000))
         query = (
-            f"[out:json][timeout:4];"
+            f"[out:json][timeout:3];"
             f"("
             f'  nwr["sport"="cricket"](around:{radius_m},{latitude},{longitude});'
             f'  nwr["leisure"="stadium"]["name"~"[Cc]ricket"](around:{radius_m},{latitude},{longitude});'
@@ -141,19 +163,16 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
             f"out center tags;"
         )
         headers = {"User-Agent": f"{self.settings.app_name}/1.0"}
-        timeout_sec = min(max(self.settings.provider_timeout_seconds, 4.0), 5.5)
+        timeout_sec = min(max(self.settings.provider_timeout_seconds, 3.0), 4.0)
         urls = (OVERPASS_URL,) if self._client is not None else OVERPASS_URLS
+        client = self._get_client(timeout_sec)
 
         payload: dict[str, Any] | None = None
         last_error: AppError | None = None
 
         for url in urls:
             try:
-                if self._client is not None:
-                    resp = await self._client.post(url, data={"data": query}, headers=headers)
-                else:
-                    async with httpx.AsyncClient(timeout=timeout_sec) as client:
-                        resp = await client.post(url, data={"data": query}, headers=headers)
+                resp = await client.post(url, data={"data": query}, headers=headers, timeout=timeout_sec)
             except httpx.TimeoutException as exc:
                 last_error = AppError(
                     code="PROVIDER_TIMEOUT",
