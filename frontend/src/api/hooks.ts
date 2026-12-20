@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { ApiError, api } from './client';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ApiError, api, roundCoordinate } from './client';
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') return false;
@@ -55,11 +55,14 @@ export function useRecommendations(params: {
     Number.isFinite(params.latitude) &&
     Number.isFinite(params.longitude);
 
+  const roundedLat = hasCoords ? roundCoordinate(params.latitude as number) : null;
+  const roundedLon = hasCoords ? roundCoordinate(params.longitude as number) : null;
+
   return useQuery({
     queryKey: [
       'recommendations',
-      params.latitude,
-      params.longitude,
+      roundedLat,
+      roundedLon,
       params.radius_km,
       params.duration_minutes,
     ],
@@ -75,6 +78,7 @@ export function useRecommendations(params: {
         signal
       ),
     enabled: hasCoords && (params.enabled ?? true),
+    placeholderData: keepPreviousData,
     staleTime: 2 * 60_000,
     retry: shouldRetry,
   });
@@ -95,8 +99,19 @@ export function useGrounds(params: {
     Number.isFinite(params.latitude) &&
     Number.isFinite(params.longitude);
 
+  const roundedLat = hasCoords ? roundCoordinate(params.latitude as number) : null;
+  const roundedLon = hasCoords ? roundCoordinate(params.longitude as number) : null;
+
   return useQuery({
-    queryKey: ['grounds', params],
+    queryKey: [
+      'grounds',
+      roundedLat,
+      roundedLon,
+      params.radius_km,
+      params.ground_type,
+      params.access_type,
+      params.verification_status,
+    ],
     queryFn: ({ signal }) =>
       api.getGrounds(
         {
@@ -110,6 +125,7 @@ export function useGrounds(params: {
         signal
       ),
     enabled: hasCoords && (params.enabled ?? true),
+    placeholderData: keepPreviousData,
     staleTime: 2 * 60_000,
     retry: shouldRetry,
   });
@@ -168,8 +184,11 @@ export function useNearbyStations(params: {
     Number.isFinite(params.latitude) &&
     Number.isFinite(params.longitude);
 
+  const roundedLat = hasCoords ? roundCoordinate(params.latitude as number) : null;
+  const roundedLon = hasCoords ? roundCoordinate(params.longitude as number) : null;
+
   return useQuery({
-    queryKey: ['stations', 'nearby', params],
+    queryKey: ['stations', 'nearby', roundedLat, roundedLon, params.radius_km],
     queryFn: ({ signal }) =>
       api.getNearbyStations(
         {
@@ -180,6 +199,7 @@ export function useNearbyStations(params: {
         signal
       ),
     enabled: hasCoords && (params.enabled ?? true),
+    placeholderData: keepPreviousData,
     staleTime: 2 * 60_000,
     retry: shouldRetry,
   });

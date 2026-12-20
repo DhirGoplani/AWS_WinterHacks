@@ -1,7 +1,10 @@
 import L from 'leaflet';
 import {
   AlertTriangle,
+  Crosshair,
+  Loader2,
   LocateFixed,
+  MapPin,
   Maximize2,
   Minimize2,
   Minus,
@@ -22,6 +25,7 @@ import {
   formatTimestamp,
   formatVerificationStatus,
 } from '../utils/evidence';
+import { buildPinnedLocation } from '../utils/mapPin';
 
 export interface MapGroundItem {
   ground: GroundSummary;
@@ -116,45 +120,148 @@ function createClusterIcon(count: number): L.DivIcon {
   });
 }
 
+function createOriginPinIcon(interactive: boolean, theme: Theme): L.DivIcon {
+  if (!interactive) {
+    return L.divIcon({
+      className: '',
+      html: `<div style="width:14px;height:14px;border-radius:9999px;background:#292C27;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(36,63,50,0.35);"></div>`,
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+    });
+  }
+
+  const fill = theme === 'dark' ? '#BD8968' : '#A96543';
+  const ring = theme === 'dark' ? '#102219' : '#FFFFFF';
+  const pulseColor = theme === 'dark' ? 'rgba(189,137,104,0.45)' : 'rgba(169,101,67,0.38)';
+
+  return L.divIcon({
+    className: 'cp-origin-pin-draggable',
+    html: `<div style="position:relative;width:34px;height:40px;display:flex;align-items:center;justify-content:center;">
+      <span class="cp-origin-pulse" style="position:absolute;bottom:2px;width:22px;height:22px;border-radius:9999px;background:${pulseColor};"></span>
+      <svg viewBox="0 0 28 36" width="28" height="36" style="position:relative;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.32));" aria-hidden="true">
+        <path d="M14 2C7.37 2 2 7.37 2 14c0 8.5 12 20 12 20s12-11.5 12-20c0-6.63-5.37-12-12-12z" fill="${fill}" stroke="${ring}" stroke-width="2.2"/>
+        <circle cx="14" cy="14" r="4.5" fill="${ring}"/>
+      </svg>
+    </div>`,
+    iconSize: [34, 40],
+    iconAnchor: [17, 36],
+    popupAnchor: [0, -34],
+  });
+}
+
 export function LeafletMap({
   grounds,
   stations = [],
   center,
+  radiusKm,
   selectedGroundId,
   selectedStationId,
   onSelectGround,
   onSelectStation,
   onOpenGroundDetails,
   onLocateUser,
+  onPickLocation,
+  isUpdating = false,
   heightClass = 'h-[400px]',
   showLegend = true,
 }: {
   grounds: MapGroundItem[];
   stations?: StationSummary[];
   center?: { lat: number; lon: number; label?: string } | null;
+  radiusKm?: number | null;
   selectedGroundId?: string | null;
   selectedStationId?: string | null;
   onSelectGround?: (groundId: string) => void;
   onSelectStation?: (stationId: string) => void;
   onOpenGroundDetails?: (groundId: string) => void;
   onLocateUser?: (coords: { lat: number; lon: number; label: string }) => void;
+  onPickLocation?: (coords: { lat: number; lon: number; label: string }) => void;
+  isUpdating?: boolean;
   heightClass?: string;
   showLegend?: boolean;
 }) {
   const { theme } = useTheme();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const groundMarkersRef = useRef<Map<string, { marker: L.Marker; item: MapGroundItem }>>(new Map());
   const stationMarkersRef = useRef<Map<string, { marker: L.Marker; station: StationSummary }>>(new Map());
   const boundsRef = useRef<L.LatLngBounds | null>(null);
+  const onPickLocationRef = useRef(onPickLocation);
+  const pinModeRef = useRef(Boolean(onPickLocation));
+  const lastPinnedCoordRef = useRef<{ lat: number; lon: number } | null>(null);
 
   const [tilesLoading, setTilesLoading] = useState(true);
   const [tileError, setTileError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
+  const [pinMode, setPinMode] = useState(Boolean(onPickLocation));
+  const [pinAnnouncement, setPinAnnouncement] = useState('');
+
+  useEffect(() => {
+    onPickLocationRef.current = onPickLocation;
+  }, [onPickLocation]);
+
+  useEffect(() => {
+    if (!onPickLocation) {
+      setPinMode(false);
+      pinModeRef.current = false;
+    }
+  }, [onPickLocation]);
+
+  useEffect(() => {
+    pinModeRef.current = Boolean(onPickLocation) && pinMode;
+  }, [onPickLocation, pinMode]);
+
+  // Roving tabindex fallback for toolbar when native focusgroup is unavailable
+  useEffect(() => {
+    const bar = toolbarRef.current;
+    if (!bar || 'focusGroup' in HTMLElement.prototype) return;
+
+    const getItems = () =>
+      Array.from(bar.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+
+    const items = getItems();
+    items.forEach((btn, idx) => {
+      btn.tabIndex = idx === 0 ? 0 : -1;
+    });
+
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'BUTTON') return;
+      for (const btn of getItems()) {
+        btn.tabIndex = btn === target ? 0 : -1;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const currentItems = getItems();
+      if (currentItems.length === 0) return;
+      const activeIdx = currentItems.indexOf(document.activeElement as HTMLButtonElement);
+      if (activeIdx === -1) return;
+
+      let nextIdx: number | null = null;
+      if (e.key === 'ArrowDown') nextIdx = (activeIdx + 1) % currentItems.length;
+      else if (e.key === 'ArrowUp') nextIdx = (activeIdx - 1 + currentItems.length) % currentItems.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = currentItems.length - 1;
+
+      if (nextIdx !== null) {
+        e.preventDefault();
+        currentItems[nextIdx]?.focus();
+      }
+    };
+
+    bar.addEventListener('focusin', onFocusIn);
+    bar.addEventListener('keydown', onKeyDown);
+    return () => {
+      bar.removeEventListener('focusin', onFocusIn);
+      bar.removeEventListener('keydown', onKeyDown);
+    };
+  }, [Boolean(onPickLocation)]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -194,6 +301,18 @@ export function LeafletMap({
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerGroupRef.current = group;
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (!pinModeRef.current || !onPickLocationRef.current) return;
+      const targetEl = e.originalEvent?.target as HTMLElement | null;
+      if (targetEl?.closest('.leaflet-popup, .leaflet-marker-icon')) return;
+
+      const pinned = buildPinnedLocation(e.latlng.lat, e.latlng.lng);
+      lastPinnedCoordRef.current = { lat: pinned.lat, lon: pinned.lon };
+      setGeoNotice(null);
+      setPinAnnouncement(`Marked location at ${pinned.lat.toFixed(4)}, ${pinned.lon.toFixed(4)}.`);
+      onPickLocationRef.current(pinned);
+    });
 
     const ro = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
@@ -237,18 +356,50 @@ export function LeafletMap({
 
     if (center && Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
       boundsPoints.push([center.lat, center.lon]);
-      const centerIcon = L.divIcon({
-        className: '',
-        html: `<div style="width:14px;height:14px;border-radius:9999px;background:#292C27;border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(36,63,50,0.35);"></div>`,
-        iconSize: [14, 14],
-        iconAnchor: [7, 7],
+
+      if (typeof radiusKm === 'number' && Number.isFinite(radiusKm) && radiusKm > 0) {
+        L.circle([center.lat, center.lon], {
+          radius: radiusKm * 1000,
+          color: theme === 'dark' ? '#BD8968' : '#A96543',
+          weight: 1.5,
+          opacity: 0.65,
+          dashArray: '6 5',
+          fillColor: theme === 'dark' ? '#36563C' : '#87977C',
+          fillOpacity: 0.08,
+          interactive: false,
+        }).addTo(group);
+      }
+
+      const canDragOrigin = Boolean(onPickLocationRef.current);
+      const marker = L.marker([center.lat, center.lon], {
+        icon: createOriginPinIcon(canDragOrigin, theme),
+        draggable: canDragOrigin,
+        autoPan: canDragOrigin,
+        zIndexOffset: 900,
       });
-      const marker = L.marker([center.lat, center.lon], { icon: centerIcon });
+
       marker.bindPopup(
-        `<div style="font-weight:600;color:#243F32;">Search Origin</div><div style="font-size:12px;color:#77766D;margin-top:2px;">${escapeHtml(
+        `<div style="font-weight:600;color:var(--text-heading);">Search Origin</div>
+        <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${escapeHtml(
           center.label || `${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}`
-        )}</div>`
+        )}</div>${
+          canDragOrigin
+            ? '<div style="font-size:11px;color:var(--accent-terracotta);margin-top:4px;font-weight:500;">Drag this pin or click the map to relocate</div>'
+            : ''
+        }`
       );
+
+      if (canDragOrigin) {
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng();
+          const pinned = buildPinnedLocation(pos.lat, pos.lng);
+          lastPinnedCoordRef.current = { lat: pinned.lat, lon: pinned.lon };
+          setGeoNotice(null);
+          setPinAnnouncement(`Moved search pin to ${pinned.lat.toFixed(4)}, ${pinned.lon.toFixed(4)}.`);
+          onPickLocationRef.current?.(pinned);
+        });
+      }
+
       marker.addTo(group);
     }
 
@@ -395,15 +546,28 @@ export function LeafletMap({
       }
     }
 
+    const isPinOriginMatch =
+      Boolean(center && lastPinnedCoordRef.current) &&
+      Math.abs((center?.lat ?? 0) - (lastPinnedCoordRef.current?.lat ?? 0)) < 0.0002 &&
+      Math.abs((center?.lon ?? 0) - (lastPinnedCoordRef.current?.lon ?? 0)) < 0.0002;
+
+    if (center && !isPinOriginMatch) {
+      lastPinnedCoordRef.current = null;
+    }
+
     if (boundsPoints.length === 1) {
       boundsRef.current = L.latLngBounds([boundsPoints[0], boundsPoints[0]]);
-      map.setView(boundsPoints[0], 13, { animate: !prefersReducedMotion() });
+      if (!isPinOriginMatch) {
+        map.setView(boundsPoints[0], Math.max(map.getZoom(), 12), { animate: !prefersReducedMotion() });
+      }
     } else if (boundsPoints.length > 1) {
       const b = L.latLngBounds(boundsPoints);
       boundsRef.current = b;
-      map.fitBounds(b, { padding: [40, 40], maxZoom: 14, animate: !prefersReducedMotion() });
+      if (!isPinOriginMatch) {
+        map.fitBounds(b, { padding: [40, 40], maxZoom: 14, animate: !prefersReducedMotion() });
+      }
     }
-  }, [grounds, stations, center, theme]);
+  }, [grounds, stations, center, radiusKm, theme]);
 
   // Update selected ground marker icon, smooth pan, and popup without rebuilding all markers
   useEffect(() => {
@@ -470,19 +634,34 @@ export function LeafletMap({
       (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(5));
         const lon = Number(pos.coords.longitude.toFixed(5));
+        lastPinnedCoordRef.current = null;
         mapRef.current?.setView([lat, lon], 13, { animate: !prefersReducedMotion() });
+        setPinAnnouncement(`Centered on your current location (${lat.toFixed(4)}, ${lon.toFixed(4)}).`);
         onLocateUser?.({ lat, lon, label: 'Current Location' });
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
-          setGeoNotice('Location permission denied. Use the search box to choose a city.');
+          setGeoNotice('Location permission denied. Click anywhere on the map or search a city.');
         } else {
-          setGeoNotice('Unable to determine your current location.');
+          setGeoNotice('Unable to determine your current location. Click the map to drop a pin.');
         }
       },
       { enableHighAccuracy: false, timeout: 10000 }
     );
   };
+
+  const handlePinMapCenter = () => {
+    const map = mapRef.current;
+    if (!map || !onPickLocation) return;
+    const mapCenter = map.getCenter();
+    const pinned = buildPinnedLocation(mapCenter.lat, mapCenter.lng);
+    lastPinnedCoordRef.current = { lat: pinned.lat, lon: pinned.lon };
+    setGeoNotice(null);
+    setPinAnnouncement(`Marked map center at ${pinned.lat.toFixed(4)}, ${pinned.lon.toFixed(4)}.`);
+    onPickLocation(pinned);
+  };
+
+  const interactivePinEnabled = Boolean(onPickLocation);
 
   return (
     <div
@@ -491,78 +670,148 @@ export function LeafletMap({
         isFullscreen ? 'fixed inset-4 z-50 flex flex-col shadow-2xl' : 'relative'
       }`}
     >
-      <div className={`relative w-full ${isFullscreen ? 'flex-1' : heightClass}`}>
+      <div
+        className={`relative w-full ${isFullscreen ? 'flex-1' : heightClass} ${
+          interactivePinEnabled && pinMode ? 'cp-map-pin-mode' : ''
+        }`}
+      >
         <div ref={containerRef} className="h-full w-full" />
 
         {/* Compact Editorial Map Controls */}
-        <div className="absolute right-3 top-3 z-[400] flex flex-col gap-1.5">
-          <div className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 shadow-sm">
+        <div
+          ref={toolbarRef}
+          role="toolbar"
+          aria-orientation="vertical"
+          aria-label="Map controls"
+          {...({ focusgroup: 'toolbar wrap block' } as Record<string, string>)}
+          className="cp-map-toolbar absolute right-3 top-3 z-[400] flex flex-col gap-1.5"
+        >
+          <div
+            role="group"
+            aria-label="Zoom controls"
+            className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 shadow-sm"
+          >
             <button
               type="button"
               onClick={() => mapRef.current?.zoomIn()}
               title="Zoom in"
               aria-label="Zoom in"
-              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={() => mapRef.current?.zoomOut()}
               title="Zoom out"
               aria-label="Zoom out"
-              className="flex h-8 w-8 items-center justify-center text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center text-[var(--text-main)] cursor-pointer"
             >
-              <Minus className="h-4 w-4" />
+              <Minus className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 shadow-sm">
+          <span role="separator" aria-orientation="horizontal" className="mx-1 border-t border-[var(--border-subtle)]" />
+
+          <div
+            role="group"
+            aria-label="Location and view controls"
+            className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/95 shadow-sm"
+          >
+            {interactivePinEnabled && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={pinMode}
+                  onClick={() => setPinMode((prev) => !prev)}
+                  title={pinMode ? 'Click-to-pin enabled (click to pause)' : 'Enable click-to-pin on map'}
+                  aria-label="Click map to pin location"
+                  className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] cursor-pointer"
+                >
+                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePinMapCenter}
+                  title="Mark current map center"
+                  aria-label="Mark current map center"
+                  className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--accent-terracotta)] cursor-pointer"
+                >
+                  <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleFitBounds}
               title="Fit all visible markers"
               aria-label="Fit all visible markers"
-              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] cursor-pointer"
             >
-              <Scan className="h-3.5 w-3.5" />
+              <Scan className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={handleResetView}
               title="Reset map view"
               aria-label="Reset map view"
-              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--text-main)] cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={handleCurrentLocation}
               title="Center on my location"
               aria-label="Center on my location"
-              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--accent-terracotta)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border-b border-[var(--border-subtle)] text-[var(--accent-terracotta)] cursor-pointer"
             >
-              <LocateFixed className="h-3.5 w-3.5" />
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={() => setIsFullscreen((v) => !v)}
               title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen map'}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen map'}
-              className="flex h-8 w-8 items-center justify-center text-[var(--text-main)] hover:bg-[var(--bg-secondary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center text-[var(--text-main)] cursor-pointer"
             >
-              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </button>
           </div>
         </div>
 
-        {/* Subtle Tile Loading Indicator */}
-        {tilesLoading && !tileError && (
+        {/* Top-left Map Guidance / Loading Pill */}
+        {tilesLoading && !tileError ? (
           <div className="pointer-events-none absolute left-3 top-3 z-[400] rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 px-2.5 py-1 text-[11px] text-[var(--text-secondary)]">
             Loading map…
           </div>
-        )}
+        ) : interactivePinEnabled ? (
+          <div className="pointer-events-none absolute left-3 top-3 z-[400] inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)]/92 px-3 py-1 text-[11px] font-medium text-[var(--text-main)] shadow-xs backdrop-blur-xs">
+            {isUpdating ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--accent-terracotta)]" aria-hidden="true" />
+                <span>Finding grounds near pin…</span>
+              </>
+            ) : (
+              <>
+                <MapPin className="h-3 w-3 text-[var(--accent-terracotta)]" aria-hidden="true" />
+                <span>
+                  {pinMode
+                    ? center
+                      ? 'Click map or drag pin to move'
+                      : 'Click anywhere on map to mark location'
+                    : center
+                      ? 'Drag pin to move origin'
+                      : 'Enable pin tool to click map'}
+                </span>
+              </>
+            )}
+          </div>
+        ) : null}
 
         {/* Tile Error or Geolocation Notice */}
         {(tileError || geoNotice) && (
@@ -570,7 +819,7 @@ export function LeafletMap({
             role="status"
             className="absolute bottom-3 left-3 right-14 z-[400] flex items-center gap-2 rounded-lg border border-[var(--badge-mod-border)] bg-[var(--badge-mod-bg)] px-3 py-2 text-xs text-[var(--badge-mod-text)] shadow-sm"
           >
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {tileError
                 ? 'Map tiles could not be loaded. Ground list and evidence remain active.'
@@ -579,6 +828,11 @@ export function LeafletMap({
           </div>
         )}
       </div>
+
+      {/* Screen reader polite announcement for pin placement */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {pinAnnouncement}
+      </p>
 
       {showLegend && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
@@ -591,10 +845,16 @@ export function LeafletMap({
               <span className="h-2.5 w-2.5 rotate-45 rounded-[2px] bg-[var(--accent-terracotta)]" />
               AQI Station
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[var(--text-main)]" />
-              Search Origin
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-main)]">
+              <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-terracotta)] ring-2 ring-[var(--bg-card)]" />
+              {interactivePinEnabled ? 'Pinned Origin (draggable)' : 'Search Origin'}
             </span>
+            {typeof radiusKm === 'number' && radiusKm > 0 && center && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full border border-dashed border-[var(--accent-terracotta)]" />
+                {radiusKm} km radius
+              </span>
+            )}
           </div>
           <span className="text-[11px] font-medium text-[var(--text-main)] tabular-nums">
             {grounds.length} ground{grounds.length === 1 ? '' : 's'} · {stations.length} station{stations.length === 1 ? '' : 's'}

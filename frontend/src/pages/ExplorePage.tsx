@@ -35,6 +35,7 @@ export function ExplorePage() {
   const {
     data: grounds = [],
     isLoading,
+    isFetching,
     isError,
     error,
     refetch,
@@ -221,31 +222,42 @@ export function ExplorePage() {
         </div>
       </section>
 
-      {/* Mutually Exclusive States */}
-      {!location ? (
-        <EmptyState
-          icon={<Compass className="h-5 w-5" />}
-          title="Select a location to explore nearby grounds"
-          description="Search for a city, use your current location, or pick a quick-select city above to view grounds and monitoring stations on the map."
-        />
-      ) : isLoading ? (
-        <CardSkeleton rows={4} />
-      ) : isError ? (
-        <ErrorBanner error={error} onRetry={() => refetch()} />
-      ) : grounds.length === 0 ? (
-        <EmptyState
-          icon={<MapPin className="h-5 w-5" />}
-          title="No grounds match these filters"
-          description="Try widening your search radius or clearing one of the ground type, access, or verification filters."
-        />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div
-            className={`lg:col-span-5 space-y-3 ${
-              mobileView === 'map' ? 'hidden lg:block' : 'block'
-            }`}
-          >
-            {grounds.map((g) => {
+      {/* Always keep interactive map available so users can click/drag a pin anywhere */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div
+          className={`lg:col-span-5 space-y-3 ${
+            location && mobileView === 'map' ? 'hidden lg:block' : 'block'
+          }`}
+        >
+          {!location ? (
+            <EmptyState
+              icon={<Compass className="h-5 w-5" />}
+              title="Mark a location on the map or search above"
+              description="Click anywhere on the map to drop a pin, use your current GPS location, or choose a city above to discover nearby cricket grounds."
+            />
+          ) : isLoading ? (
+            <CardSkeleton rows={4} />
+          ) : isError ? (
+            <ErrorBanner error={error} onRetry={() => refetch()} />
+          ) : grounds.length === 0 ? (
+            <EmptyState
+              icon={<MapPin className="h-5 w-5" />}
+              title="No grounds match these filters"
+              description="Drag the pin on the map, click a different spot, widen your search radius, or clear one of the filters."
+              action={
+                radiusKm < 50 ? (
+                  <button
+                    type="button"
+                    onClick={() => setRadiusKm(50)}
+                    className="cp-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium cursor-pointer"
+                  >
+                    <span>Expand radius to 50 km</span>
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            grounds.map((g) => {
               const selected = g.ground_id === selectedGroundId;
               return (
                 <article
@@ -306,27 +318,36 @@ export function ExplorePage() {
                   </div>
                 </article>
               );
-            })}
-          </div>
-
-          <div
-            className={`lg:col-span-7 lg:sticky lg:top-20 ${
-              mobileView === 'list' ? 'hidden lg:block' : 'block'
-            }`}
-          >
-            <LeafletMap
-              grounds={mapGrounds}
-              stations={stations}
-              center={location}
-              selectedGroundId={selectedGroundId}
-              onSelectGround={(id) => setSelectedGroundId(id)}
-              onOpenGroundDetails={(id) => navigate(`/grounds/${encodeURIComponent(id)}`)}
-              onLocateUser={(coords) => setLocation(coords)}
-              heightClass="h-[460px] lg:h-[640px]"
-            />
-          </div>
+            })
+          )}
         </div>
-      )}
+
+        <div
+          className={`lg:col-span-7 lg:sticky lg:top-20 ${
+            location && mobileView === 'list' ? 'hidden lg:block' : 'block'
+          }`}
+        >
+          <LeafletMap
+            grounds={mapGrounds}
+            stations={stations}
+            center={location}
+            radiusKm={radiusKm}
+            selectedGroundId={selectedGroundId}
+            onSelectGround={(id) => setSelectedGroundId(id)}
+            onOpenGroundDetails={(id) => navigate(`/grounds/${encodeURIComponent(id)}`)}
+            onLocateUser={(coords) => {
+              setSelectedGroundId(null);
+              setLocation(coords);
+            }}
+            onPickLocation={(coords) => {
+              setSelectedGroundId(null);
+              setLocation(coords);
+            }}
+            isUpdating={isFetching}
+            heightClass="h-[460px] lg:h-[640px]"
+          />
+        </div>
+      </div>
     </div>
   );
 }

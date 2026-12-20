@@ -23,6 +23,8 @@ class RecommendationGroundInfo(BaseModel):
 
     ground_id: str
     ground_name: str
+    latitude: float | None = None
+    longitude: float | None = None
     distance_km: float
     ground_type: str
     access_type: str

@@ -40,37 +40,84 @@ class GroundService:
         else:
             self.discovery_provider = None
         self._osm_cache_ttl_seconds = osm_cache_ttl_seconds
-        self._osm_region_cache: dict[tuple[float, float, float], tuple[float, list[dict[str, Any]]]] = {}
-        self._inflight_discovery: dict[tuple[float, float, float], asyncio.Task[list[dict[str, Any]]]] = {}
+        # key -> (cached_at, center_lat, center_lon, radius_km, items)
+        self._osm_region_cache: dict[
+            tuple[float, float, float], tuple[float, float, float, float, list[dict[str, Any]]]
+        ] = {}
+        # key -> (center_lat, center_lon, radius_km, task)
+        self._inflight_discovery: dict[
+            tuple[float, float, float], tuple[float, float, float, asyncio.Task[list[dict[str, Any]]]]
+        ] = {}
         self._discovered_by_id: dict[str, dict[str, Any]] = {}
         self._persisted_ids: set[str] = set()
         self._background_tasks: set[asyncio.Task[Any]] = set()
+
+    def _find_covering_region_cache(
+        self, latitude: float, longitude: float, radius_km: float, now: float
+    ) -> list[dict[str, Any]] | None:
+        expired: list[tuple[float, float, float]] = []
+        match: list[dict[str, Any]] | None = None
+        for key, (cached_at, c_lat, c_lon, c_radius, items) in self._osm_region_cache.items():
+            if (now - cached_at) >= self._osm_cache_ttl_seconds:
+                expired.append(key)
+                continue
+            if match is None and (haversine_km(c_lat, c_lon, latitude, longitude) + radius_km) <= (c_radius + 0.05):
+                match = list(items)
+        for key in expired:
+            self._osm_region_cache.pop(key, None)
+        return match
+
+    def _find_covering_inflight(
+        self, latitude: float, longitude: float, radius_km: float
+    ) -> asyncio.Task[list[dict[str, Any]]] | None:
+        for i_lat, i_lon, i_radius, task in self._inflight_discovery.values():
+            if not task.done() and (haversine_km(i_lat, i_lon, latitude, longitude) + radius_km) <= (i_radius + 0.05):
+                return task
+        return None
 
     async def _discover_osm(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
         if self.discovery_provider is None:
             return []
 
-        key = (round(latitude, 2), round(longitude, 2), round(radius_km, 1))
         now = time.monotonic()
-        cached = self._osm_region_cache.get(key)
-        if cached is not None and (now - cached[0]) < self._osm_cache_ttl_seconds:
-            return list(cached[1])
+        cached_items = self._find_covering_region_cache(latitude, longitude, radius_km, now)
+        if cached_items is not None:
+            return cached_items
 
-        task = self._inflight_discovery.get(key)
-        if task is None:
-            task = asyncio.create_task(self.discovery_provider.discover(latitude, longitude, radius_km))
-            self._inflight_discovery[key] = task
+        inflight_task = self._find_covering_inflight(latitude, longitude, radius_km)
+        if inflight_task is not None:
+            try:
+                return list(await inflight_task)
+            except Exception as exc:
+                logger.warning("OSM ground discovery failed (radius_km=%s): %s", radius_km, exc)
+                return []
+
+        # Live Overpass queries take nearly the same time for 20 km as 10 km;
+        # prefetching at least 20 km makes nearby pin drags and radius reductions instant.
+        is_live_osm = (
+            isinstance(self.discovery_provider, OsmOverpassProvider)
+            and getattr(self.discovery_provider, "_client", None) is None
+        )
+        fetch_radius = (
+            min(float(self.settings.max_search_radius_km), max(float(radius_km), 20.0))
+            if is_live_osm
+            else float(radius_km)
+        )
+        key = (round(latitude, 2), round(longitude, 2), round(fetch_radius, 1))
+        task = asyncio.create_task(self.discovery_provider.discover(latitude, longitude, fetch_radius))
+        self._inflight_discovery[key] = (latitude, longitude, fetch_radius, task)
 
         try:
             items = await task
         except Exception as exc:
-            logger.warning("OSM ground discovery failed (radius_km=%s): %s", radius_km, exc)
+            logger.warning("OSM ground discovery failed (radius_km=%s): %s", fetch_radius, exc)
             return []
         finally:
-            if self._inflight_discovery.get(key) is task:
+            entry = self._inflight_discovery.get(key)
+            if entry is not None and entry[3] is task:
                 self._inflight_discovery.pop(key, None)
 
-        self._osm_region_cache[key] = (time.monotonic(), list(items))
+        self._osm_region_cache[key] = (time.monotonic(), latitude, longitude, fetch_radius, list(items))
         for item in items:
             gid = str(item.get("ground_id") or "")
             if gid:
