@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from app.core.config import Settings, get_settings
+from app.providers.aqi.open_meteo import OpenMeteoAirQualityProvider, evaluate_open_meteo_aqi
 from app.repositories.aqi import AqiRepository
 from app.repositories.mapping import GroundStationMappingRepository
 from app.repositories.station import StationRepository
@@ -98,6 +99,7 @@ class EnvironmentService:
         aqi_repo: AqiRepository | None = None,
         mapping_repo: GroundStationMappingRepository | None = None,
         weather_service: WeatherService | None = None,
+        aq_provider: OpenMeteoAirQualityProvider | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -105,13 +107,19 @@ class EnvironmentService:
         self.aqi_repo = aqi_repo or AqiRepository(settings=self.settings)
         self.mapping_repo = mapping_repo or GroundStationMappingRepository(settings=self.settings)
         self.weather_service = weather_service or WeatherService(settings=self.settings)
+        self.aq_provider = aq_provider or OpenMeteoAirQualityProvider(settings=self.settings)
 
     async def get_ground_stations(self, ground: dict[str, Any]) -> list[GroundStationEvidence]:
         g_lat = float(ground["latitude"])
         g_lon = float(ground["longitude"])
         ground_id = str(ground["ground_id"])
 
-        mappings = await self.mapping_repo.get_for_ground(ground_id)
+        has_custom_mapping_table = getattr(self.mapping_repo, "_table", None) is not None
+        mappings = (
+            await self.mapping_repo.get_for_ground(ground_id)
+            if (has_custom_mapping_table or not ground_id.startswith("grd_osm_"))
+            else []
+        )
         station_pairs: list[tuple[float, dict[str, Any]]] = []
 
         if mappings:
@@ -136,10 +144,38 @@ class EnvironmentService:
             *(self.aqi_repo.get_latest_for_station(str(st["station_id"])) for _, st in station_pairs)
         )
         now = utc_now()
-        return [
+        evidence = [
             build_station_evidence(st, dist, reading, now=now, settings=self.settings)
             for (dist, st), reading in zip(station_pairs, readings)
         ]
+
+        has_usable_cpcb = any(
+            ev.freshness in ("fresh", "aging", "stale") and ev.aqi is not None for ev in evidence
+        )
+        if self.settings.enable_meteo_aqi_fallback and not has_usable_cpcb:
+            fallback = await self.aq_provider.get_current_air_quality(g_lat, g_lon)
+            if fallback is not None:
+                observed_at, pol = fallback
+                age_min, freshness, cpcb = evaluate_open_meteo_aqi(
+                    observed_at, pol, now=now, settings=self.settings
+                )
+                if cpcb.aqi is not None and freshness != "unknown":
+                    evidence.insert(
+                        0,
+                        GroundStationEvidence(
+                            station_id=f"open_meteo__{round(g_lat, 2)}_{round(g_lon, 2)}",
+                            station_name="Open-Meteo Air Quality (Modeled Fallback)",
+                            distance_km=0.0,
+                            distance_band="very_close",
+                            latest_reading_at=observed_at,
+                            reading_age_minutes=age_min,
+                            freshness=freshness,
+                            aqi=cpcb.aqi,
+                            aqi_category=cpcb.category,
+                            pollutants=pol,
+                        ),
+                    )
+        return evidence
 
     async def get_ground_environment(self, ground: dict[str, Any]) -> tuple[GroundEnvironmentData, list[GroundStationEvidence]]:
         stations, weather = await asyncio.gather(
@@ -170,16 +206,19 @@ def assemble_ground_environment(
             freshness="unknown",
         )
     else:
-        cpcb = calculate_cpcb_aqi(primary.pollutants)
+        is_fallback = primary.station_id.startswith("open_meteo__")
+        cpcb = calculate_cpcb_aqi(primary.pollutants, co_unit="mg/m3" if is_fallback else None)
         warnings.extend(cpcb.warnings)
-        if primary.freshness in ("stale", "very_stale"):
+        if is_fallback:
+            warnings.append("CPCB station feed is very stale/unavailable; showing Open-Meteo modeled air quality.")
+        elif primary.freshness in ("stale", "very_stale"):
             warnings.append(f"Primary station reading is {primary.freshness.replace('_', ' ')}.")
         aqi_block = AqiAssessment(
             value=cpcb.aqi,
             category=cpcb.category,
             standard="CPCB_NAQI",
             dominant_pollutant=cpcb.dominant_pollutant,
-            source="cpcb_ogd",
+            source="open_meteo" if is_fallback else "cpcb_ogd",
             station_id=primary.station_id,
             station_distance_km=primary.distance_km,
             reading_age_minutes=primary.reading_age_minutes,

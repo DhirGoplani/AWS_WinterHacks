@@ -15,9 +15,11 @@ import { formatDistanceKm } from '../utils/evidence';
 const RADIUS_OPTIONS = [5, 10, 20, 50];
 
 const QUICK_CITIES: SelectedLocation[] = [
-  { label: 'Bengaluru, Karnataka', lat: 12.9716, lon: 77.5946 },
+  { label: 'Indore, Madhya Pradesh', lat: 22.7243, lon: 75.8797 },
+  { label: 'Ahmedabad, Gujarat', lat: 23.0215, lon: 72.5801 },
+  { label: 'Delhi, India', lat: 28.6139, lon: 77.209 },
   { label: 'Mumbai, Maharashtra', lat: 19.076, lon: 72.8777 },
-  { label: 'Delhi', lat: 28.6139, lon: 77.209 },
+  { label: 'Bengaluru, Karnataka', lat: 12.9716, lon: 77.5946 },
 ];
 
 export function ExplorePage() {
@@ -207,10 +209,10 @@ export function ExplorePage() {
               key={city.label}
               type="button"
               onClick={() => setLocation(city)}
-              className={`rounded-lg border px-3 py-1 font-medium transition-colors cursor-pointer ${
+              className={`rounded-full border px-3 py-1 font-medium transition-colors cursor-pointer ${
                 location?.label === city.label
                   ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-sage)]'
               }`}
             >
               {city.label.split(',')[0]}
@@ -249,7 +251,7 @@ export function ExplorePage() {
                 <article
                   key={g.ground_id}
                   onClick={() => setSelectedGroundId(g.ground_id)}
-                  className={`cp-card-interactive p-4 cursor-pointer ${
+                  className={`group cp-card-interactive p-4 cursor-pointer ${
                     selected
                       ? '!border-[var(--accent-primary)] !bg-[var(--bg-sage)] ring-1 ring-[var(--accent-primary)]/30'
                       : ''
@@ -299,7 +301,7 @@ export function ExplorePage() {
                       className="inline-flex items-center gap-1 font-semibold text-[var(--accent-primary)] hover:text-[var(--accent-terracotta)] shrink-0"
                     >
                       <span>View Details</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <ArrowRight className="h-3.5 w-3.5 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5" />
                     </Link>
                   </div>
                 </article>

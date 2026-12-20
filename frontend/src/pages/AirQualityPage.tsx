@@ -25,9 +25,11 @@ import {
 } from '../utils/evidence';
 
 const QUICK_CITIES: SelectedLocation[] = [
-  { label: 'Bengaluru, Karnataka', lat: 12.9716, lon: 77.5946 },
+  { label: 'Indore, Madhya Pradesh', lat: 22.7243, lon: 75.8797 },
+  { label: 'Ahmedabad, Gujarat', lat: 23.0215, lon: 72.5801 },
+  { label: 'Delhi, India', lat: 28.6139, lon: 77.209 },
   { label: 'Mumbai, Maharashtra', lat: 19.076, lon: 72.8777 },
-  { label: 'Delhi', lat: 28.6139, lon: 77.209 },
+  { label: 'Bengaluru, Karnataka', lat: 12.9716, lon: 77.5946 },
 ];
 
 export function AirQualityPage() {
@@ -184,10 +186,10 @@ export function AirQualityPage() {
               key={city.label}
               type="button"
               onClick={() => setLocation(city)}
-              className={`rounded-lg border px-3 py-1 font-medium transition-colors cursor-pointer ${
+              className={`rounded-full border px-3 py-1 font-medium transition-colors cursor-pointer ${
                 location?.label === city.label
                   ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-main)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-sage)]'
               }`}
             >
               {city.label.split(',')[0]}

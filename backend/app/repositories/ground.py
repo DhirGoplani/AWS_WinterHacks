@@ -129,15 +129,16 @@ class GroundRepository:
             out["geohash_prefix"] = partition_prefix(str(gh))
         return out
 
-    def put_ground_sync(self, item: dict[str, Any]) -> dict[str, Any]:
+    def put_ground_sync(self, item: dict[str, Any], *, invalidate: bool = True) -> dict[str, Any]:
         table = self._get_table()
         ddb_item = native_to_decimal(self._with_geohash_prefix(item))
         table.put_item(Item=ddb_item)
-        self.invalidate_cache()
+        if invalidate:
+            self.invalidate_cache()
         return decimal_to_native(ddb_item)
 
-    async def put_ground(self, item: dict[str, Any]) -> dict[str, Any]:
-        return await run_ddb(self.put_ground_sync, item)
+    async def put_ground(self, item: dict[str, Any], *, invalidate: bool = True) -> dict[str, Any]:
+        return await run_ddb(self.put_ground_sync, item, invalidate=invalidate)
 
     def update_ground_sync(self, ground_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         clean = {k: v for k, v in updates.items() if v is not None}

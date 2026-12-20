@@ -1,7 +1,10 @@
 """FastAPI application entry point for ClearPlay."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import logging
+import os
 import time
 import uuid
 
@@ -9,11 +12,28 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
+from app.api.v1.environment import get_environment_service
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 
 access_logger = logging.getLogger("clearplay.access")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        env_svc = get_environment_service()
+
+        async def _warmup() -> None:
+            # Grounds are now served per geohash cell via the GSI (no full-table cache to warm).
+            try:
+                await env_svc.station_repo.list_all()
+            except Exception:
+                pass
+
+        asyncio.create_task(_warmup())
+    yield
 
 
 def create_app() -> FastAPI:
@@ -25,6 +45,7 @@ def create_app() -> FastAPI:
         title="ClearPlay API",
         version=settings.app_version,
         description="Clear Air Window — cricket ground discovery and environmental evidence API.",
+        lifespan=_lifespan,
     )
 
     app.add_middleware(

@@ -9,6 +9,7 @@ from fastapi import status
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
+from app.providers.aqi.open_meteo import OpenMeteoAirQualityProvider, evaluate_open_meteo_aqi
 from app.repositories.aqi import AqiRepository
 from app.repositories.station import StationRepository
 from app.schemas.station import (
@@ -45,11 +46,13 @@ class StationService:
         self,
         station_repo: StationRepository | None = None,
         aqi_repo: AqiRepository | None = None,
+        aq_provider: OpenMeteoAirQualityProvider | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.station_repo = station_repo or StationRepository(settings=self.settings)
         self.aqi_repo = aqi_repo or AqiRepository(settings=self.settings)
+        self.aq_provider = aq_provider or OpenMeteoAirQualityProvider(settings=self.settings)
 
     async def get_nearby_stations(
         self,
@@ -87,7 +90,9 @@ class StationService:
         )
 
         now = utc_now()
-        items: list[NearbyStationItem] = []
+        preliminary: list[tuple[float, dict[str, Any], str | None, float | None, str, PollutantsPayload | None]] = []
+        fallback_cells: dict[tuple[float, float], tuple[float, float]] = {}
+
         for (dist, st), reading in zip(bounded, readings):
             observed_at = reading.get("ts_iso") if reading else None
             age_min, malformed, future = compute_reading_age_minutes(observed_at, now=now)
@@ -98,7 +103,37 @@ class StationService:
                 settings=self.settings,
             )
             pol = extract_pollutants(reading) if reading else None
+            preliminary.append((dist, st, observed_at, age_min, freshness, pol))
+            if self.settings.enable_meteo_aqi_fallback and freshness in ("very_stale", "unknown"):
+                s_lat, s_lon = float(st["latitude"]), float(st["longitude"])
+                fallback_cells.setdefault((round(s_lat, 2), round(s_lon, 2)), (s_lat, s_lon))
+
+        fallback_by_cell: dict[tuple[float, float], tuple[str | None, PollutantsPayload] | None] = {}
+        if fallback_cells:
+            cell_keys = list(fallback_cells.keys())
+            cell_results = await asyncio.gather(
+                *(self.aq_provider.get_current_air_quality(wlat, wlon) for wlat, wlon in fallback_cells.values())
+            )
+            fallback_by_cell = dict(zip(cell_keys, cell_results))
+
+        items: list[NearbyStationItem] = []
+        for dist, st, observed_at, age_min, freshness, pol in preliminary:
             cpcb = calculate_cpcb_aqi(pol) if pol else None
+            if self.settings.enable_meteo_aqi_fallback and freshness in ("very_stale", "unknown"):
+                cell = (round(float(st["latitude"]), 2), round(float(st["longitude"]), 2))
+                fb = fallback_by_cell.get(cell)
+                if fb is not None:
+                    fb_obs, fb_pol = fb
+                    fb_age, fb_freshness, fb_cpcb = evaluate_open_meteo_aqi(
+                        fb_obs, fb_pol, now=now, settings=self.settings
+                    )
+                    if fb_freshness != "unknown" and fb_cpcb.aqi is not None:
+                        observed_at = fb_obs
+                        age_min = fb_age
+                        freshness = fb_freshness
+                        pol = fb_pol
+                        cpcb = fb_cpcb
+
             items.append(
                 NearbyStationItem(
                     station_id=str(st["station_id"]),
@@ -130,12 +165,15 @@ class StationService:
         reading = await self.aqi_repo.get_latest_for_station(station_id)
         warnings: list[str] = []
         latest_summary: StationReadingSummary | None = None
+        source = "cpcb_ogd"
+        now = utc_now()
 
+        freshness = "unknown"
         if reading is None:
             warnings.append("No recent non-expired readings available for this station.")
         else:
             observed_at = reading.get("ts_iso")
-            age_min, malformed, future = compute_reading_age_minutes(observed_at, now=utc_now())
+            age_min, malformed, future = compute_reading_age_minutes(observed_at, now=now)
             freshness = classify_freshness(
                 age_min,
                 is_malformed=malformed,
@@ -160,6 +198,32 @@ class StationService:
                 pollutants=pol,
             )
 
+        if (
+            self.settings.enable_meteo_aqi_fallback
+            and freshness in ("very_stale", "unknown")
+            and st.get("latitude") is not None
+            and st.get("longitude") is not None
+        ):
+            fb = await self.aq_provider.get_current_air_quality(
+                float(st["latitude"]), float(st["longitude"])
+            )
+            if fb is not None:
+                fb_obs, fb_pol = fb
+                fb_age, fb_freshness, fb_cpcb = evaluate_open_meteo_aqi(
+                    fb_obs, fb_pol, now=now, settings=self.settings
+                )
+                if fb_freshness != "unknown" and fb_cpcb.aqi is not None:
+                    source = "open_meteo"
+                    warnings = ["CPCB reading is very stale/unavailable; showing Open-Meteo modeled air quality."]
+                    latest_summary = StationReadingSummary(
+                        observed_at=fb_obs,
+                        reading_age_minutes=fb_age,
+                        freshness=fb_freshness,
+                        aqi=fb_cpcb.aqi,
+                        aqi_category=fb_cpcb.category,
+                        pollutants=fb_pol,
+                    )
+
         return StationDetail(
             station_id=str(st["station_id"]),
             name=str(st.get("name") or st["station_id"]),
@@ -167,7 +231,7 @@ class StationService:
             state=st.get("state"),
             latitude=st.get("latitude"),
             longitude=st.get("longitude"),
-            source="cpcb_ogd",
+            source=source,
             latest_reading=latest_summary,
             warnings=warnings,
         )

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api.v1.environment import get_environment_service
 from app.api.v1.grounds import get_ground_service
 from app.api.v1.recommendations import get_recommendation_service
+from app.core.config import Settings
 from app.main import create_app
 from app.providers.weather.configured_provider import OpenMeteoWeatherProvider
 from app.repositories.aqi import AqiRepository
@@ -170,6 +171,7 @@ def _build_test_client(weather_status_code: int = 200) -> TestClient:
         aqi_repo=aqi_repo,
         mapping_repo=mapping_repo,
         weather_service=weather_service,
+        settings=Settings(enable_meteo_aqi_fallback=False),
     )
     ground_service = GroundService(ground_repo=ground_repo)
     rec_service = RecommendationService(ground_repo=ground_repo, environment_service=env_service)
