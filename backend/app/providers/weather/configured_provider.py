@@ -1,6 +1,7 @@
 """Configured Open-Meteo current weather provider with caching and safe fallback."""
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -41,8 +42,10 @@ class OpenMeteoWeatherProvider(WeatherProvider):
     ) -> None:
         self.settings = settings or get_settings()
         self._client = client
+        self._shared_client: httpx.AsyncClient | None = None
         self._cache_ttl_seconds = cache_ttl_seconds
         self._cache: dict[tuple[float, float], tuple[float, WeatherAssessment]] = {}
+        self._inflight: dict[tuple[float, float], asyncio.Task[WeatherAssessment]] = {}
 
     async def get_current_weather(self, latitude: float, longitude: float) -> WeatherAssessment:
         cell_key = (round(latitude, 2), round(longitude, 2))
@@ -51,6 +54,21 @@ class OpenMeteoWeatherProvider(WeatherProvider):
             cached_at, cached_val = self._cache[cell_key]
             if (now - cached_at) < self._cache_ttl_seconds:
                 return cached_val
+
+        task = self._inflight.get(cell_key)
+        if task is None:
+            task = asyncio.create_task(self._fetch_cell(latitude, longitude, cell_key))
+            self._inflight[cell_key] = task
+        try:
+            return await task
+        finally:
+            if self._inflight.get(cell_key) is task:
+                self._inflight.pop(cell_key, None)
+
+    async def _fetch_cell(
+        self, latitude: float, longitude: float, cell_key: tuple[float, float]
+    ) -> WeatherAssessment:
+        now = time.monotonic()
 
         params = {
             "latitude": latitude,
@@ -61,11 +79,12 @@ class OpenMeteoWeatherProvider(WeatherProvider):
         headers = {"User-Agent": f"{self.settings.app_name}/1.0"}
 
         try:
-            if self._client is not None:
-                resp = await self._client.get(OPEN_METEO_FORECAST_URL, params=params, headers=headers)
-            else:
-                async with httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds) as client:
-                    resp = await client.get(OPEN_METEO_FORECAST_URL, params=params, headers=headers)
+            client = self._client
+            if client is None:
+                if self._shared_client is None or self._shared_client.is_closed:
+                    self._shared_client = httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds)
+                client = self._shared_client
+            resp = await client.get(OPEN_METEO_FORECAST_URL, params=params, headers=headers)
             if resp.status_code >= 400:
                 return WeatherAssessment(source="open_meteo", status="unavailable")
             payload: dict[str, Any] = resp.json()

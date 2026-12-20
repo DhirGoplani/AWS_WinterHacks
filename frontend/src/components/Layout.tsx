@@ -110,7 +110,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </Link>
 
             <nav
-              className="hidden md:flex items-center gap-6 border-l border-[var(--border-subtle)] pl-7"
+              className="hidden md:flex items-center gap-1.5 border-l border-[var(--border-subtle)] pl-6"
               aria-label="Primary"
             >
               {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
@@ -119,10 +119,10 @@ export function Layout({ children }: { children: ReactNode }) {
                   to={to}
                   end={end}
                   className={({ isActive }) =>
-                    `inline-flex items-center gap-2 py-2 text-[15px] font-medium tracking-[0.005em] border-b-2 transition-colors duration-150 ${
+                    `inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[14.5px] font-medium tracking-[0.005em] transition-colors duration-150 ${
                       isActive || (to === '/explore' && isGroundDetail)
-                        ? 'border-[var(--text-heading)] text-[var(--text-heading)]'
-                        : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-main)]'
+                        ? 'bg-[var(--bg-sage)] text-[var(--text-heading)] shadow-2xs ring-1 ring-[var(--border-subtle)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]/70 hover:text-[var(--text-main)]'
                     }`
                   }
                 >
@@ -131,7 +131,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 </NavLink>
               ))}
               {isGroundDetail && (
-                <span className="inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2 py-0.5 text-xs font-medium text-[var(--text-main)]">
+                <span className="ml-1 inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-2 py-0.5 text-xs font-medium text-[var(--text-main)]">
                   Ground Details
                 </span>
               )}

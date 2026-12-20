@@ -129,9 +129,10 @@ def evaluate_ground(
     pollutants = PollutantsPayload()
     cpcb_warnings: list[str] = []
 
+    is_open_meteo_fallback = bool(primary and primary.station_id.startswith("open_meteo__"))
     if primary and primary.pollutants and primary.freshness != "unknown":
         pollutants = primary.pollutants
-        cpcb = calculate_cpcb_aqi(pollutants)
+        cpcb = calculate_cpcb_aqi(pollutants, co_unit="mg/m3" if is_open_meteo_fallback else None)
         aqi_val = cpcb.aqi
         aqi_cat = cpcb.category
         dominant_pol = cpcb.dominant_pollutant
@@ -143,7 +144,11 @@ def evaluate_ground(
     if primary is None:
         warnings.append("No nearby AQI monitoring station available")
     else:
-        reasons.append(f"Nearest station {primary.distance_km:.1f} km away")
+        if is_open_meteo_fallback:
+            reasons.append("Open-Meteo modeled air quality at ground coordinates")
+            warnings.append("CPCB station feed is very stale/unavailable; showing Open-Meteo modeled air quality.")
+        else:
+            reasons.append(f"Nearest station {primary.distance_km:.1f} km away")
         if primary.reading_age_minutes is not None:
             reasons.append(f"Reading {int(round(primary.reading_age_minutes))} minutes old")
         if primary.freshness in ("stale", "very_stale", "unknown"):
@@ -381,7 +386,10 @@ class RecommendationService:
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
-        deduped = await self.ground_service.discover_candidates(lat, lon, effective_radius)
+        deduped, _ = await asyncio.gather(
+            self.ground_service.discover_candidates(lat, lon, effective_radius),
+            self.environment_service.station_repo.list_all(),
+        )
 
         in_radius: list[dict[str, Any]] = []
         for g in deduped:

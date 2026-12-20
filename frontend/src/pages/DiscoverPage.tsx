@@ -1,6 +1,6 @@
-import { Compass, MapPin, Search, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, Award, Compass, Loader2, MapPin, Radio, Search, ShieldCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useGrounds, useNearbyStations, useRecommendations } from '../api/hooks';
 import { LeafletMap, type MapGroundItem } from '../components/LeafletMap';
 import { LocationSearch, type SelectedLocation } from '../components/LocationSearch';
@@ -11,6 +11,13 @@ import { classifyFreshness } from '../utils/evidence';
 
 const RADIUS_OPTIONS = [2, 5, 10, 20, 50];
 const DURATION_OPTIONS = [30, 60, 90, 120];
+const QUICK_CITIES: SelectedLocation[] = [
+  { label: 'Indore, Madhya Pradesh', lat: 22.7243, lon: 75.8797 },
+  { label: 'Ahmedabad, Gujarat', lat: 23.0215, lon: 72.5801 },
+  { label: 'Delhi, India', lat: 28.6139, lon: 77.209 },
+  { label: 'Mumbai, Maharashtra', lat: 19.076, lon: 72.8777 },
+  { label: 'Bengaluru, Karnataka', lat: 12.9716, lon: 77.5946 },
+];
 
 export function DiscoverPage() {
   const navigate = useNavigate();
@@ -162,14 +169,14 @@ export function DiscoverPage() {
                 Breathe With Confidence.
               </h1>
 
-              <p className="mt-4 max-w-xl text-[16px] sm:text-[17px] leading-[1.65] text-[var(--text-secondary)]">
+              <p className="mt-4 cp-prose text-[1rem] sm:text-[1.0625rem] leading-[1.65] text-[var(--text-secondary)]">
                 Discover cricket grounds through current air-quality observations, local weather and transparent environmental evidence.
               </p>
             </div>
 
             <form
               onSubmit={handleSubmit}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-4 text-[var(--text-main)] shadow-sm"
+              className="cp-card-glass p-4 sm:p-5 space-y-4 text-[var(--text-main)]"
             >
               <div className="space-y-3.5">
                 <div>
@@ -183,6 +190,35 @@ export function DiscoverPage() {
                       setInputError(null);
                     }}
                   />
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[var(--text-secondary)] mr-0.5">Quick jump:</span>
+                    {QUICK_CITIES.map((city) => {
+                      const isActive = pendingLocation?.label === city.label;
+                      return (
+                        <button
+                          key={city.label}
+                          type="button"
+                          onClick={() => {
+                            setPendingLocation(city);
+                            setInputError(null);
+                            setSelectedGroundId(null);
+                            setSubmittedSearch({
+                              location: city,
+                              radiusKm,
+                              durationMinutes: activeDuration,
+                            });
+                          }}
+                          className={`rounded-full border px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--text-on-accent)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-secondary)]/80 text-[var(--text-main)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-sage)]'
+                          }`}
+                        >
+                          {city.label.split(',')[0]}
+                        </button>
+                      );
+                    })}
+                  </div>
                   {inputError && (
                     <p className="mt-1.5 text-xs text-[var(--badge-sev-text)]" role="alert">
                       {inputError}
@@ -281,7 +317,7 @@ export function DiscoverPage() {
 
           {/* Right Column: Editorial Ground Photography */}
           <div className="lg:col-span-5">
-            <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-[var(--bg-secondary)] aspect-[4/3] lg:aspect-[4/4.3]">
+            <div className="relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] aspect-[4/3] lg:aspect-[4/4.3] shadow-md">
               <img
                 src="/hero-ground.jpg"
                 alt="Sunlit green cricket ground surrounded by trees under clear morning air"
@@ -289,11 +325,16 @@ export function DiscoverPage() {
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#14251C]/80 via-transparent to-transparent"
+                className="absolute inset-0 bg-gradient-to-t from-[#14251C]/85 via-[#14251C]/10 to-transparent"
               />
-              <div className="absolute bottom-4 left-4 right-4 rounded-xl border border-white/15 bg-[#14251C]/85 backdrop-blur-xs px-4 py-3 text-[#F1F0E4]">
-                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#B8C0B1]">
-                  Evidence-First Assessment
+              <div className="absolute top-3.5 left-3.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#14251C]/80 backdrop-blur-xs px-3 py-1 text-[11px] font-medium text-[#F1F0E4]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                <span>Live CPCB &amp; Open-Meteo Telemetry</span>
+              </div>
+              <div className="absolute bottom-4 left-4 right-4 rounded-xl border border-white/15 bg-[#14251C]/88 backdrop-blur-xs px-4 py-3 text-[#F1F0E4] shadow-lg">
+                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#B8C0B1] flex items-center gap-1.5">
+                  <Sparkles className="h-3 w-3 text-[#BD8968]" aria-hidden="true" />
+                  <span>Evidence-First Assessment</span>
                 </p>
                 <p className="mt-0.5 text-[13px] leading-relaxed text-[#F1F0E4]">
                   Every recommendation separates air-quality suitability from station evidence confidence.
@@ -315,18 +356,30 @@ export function DiscoverPage() {
 
       {/* Mutually Exclusive Loading / Error / Results States */}
       {submittedSearch && isLoading ? (
-        <CardSkeleton rows={3} />
+        <div className="space-y-4">
+          <div className="cp-panel-sage flex items-center gap-2.5 px-4 py-3 text-sm text-[var(--text-main)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)] shrink-0" aria-hidden="true" />
+            <span>
+              Discovering cricket grounds and live air-quality telemetry near{' '}
+              <strong className="font-semibold">{submittedSearch.location.label}</strong>…
+            </span>
+          </div>
+          <CardSkeleton rows={3} />
+        </div>
       ) : submittedSearch && isError ? (
         <ErrorBanner error={error} onRetry={() => refetch()} />
       ) : submittedSearch && data ? (
         <>
           <section
             aria-label="Recommendation overview"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 cp-fade-in"
           >
-            <div className="cp-card-sage p-5">
-              <p className="text-[13px] font-medium text-[var(--text-secondary)]">Available Grounds</p>
-              <p className="mt-1.5 font-editorial cp-data-value text-[var(--text-heading)]">
+            <div className="cp-card-sage p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-medium text-[var(--text-secondary)]">Available Grounds</p>
+                <MapPin className="h-4 w-4 text-[var(--accent-primary)] opacity-80" aria-hidden="true" />
+              </div>
+              <p className="mt-2 font-editorial cp-data-value text-[var(--text-heading)]">
                 {data.total_grounds}
               </p>
               <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
@@ -334,31 +387,58 @@ export function DiscoverPage() {
               </p>
             </div>
 
-            <div className="cp-section-forest p-5">
-              <p className="text-[13px] font-medium text-[var(--hero-muted)]">Best-Ranked Candidate</p>
-              <p className="mt-1.5 text-[16px] font-semibold text-[var(--hero-text)] truncate">
-                {bestCandidate ? bestCandidate.ground.name : 'None found'}
-              </p>
+            <div className="cp-section-forest p-5 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[13px] font-medium text-[var(--hero-muted)]">Best-Ranked Candidate</p>
+                  <Award className="h-4 w-4 text-[#BD8968]" aria-hidden="true" />
+                </div>
+                <p className="mt-2 text-[16px] font-semibold text-[var(--hero-text)] truncate">
+                  {bestCandidate ? bestCandidate.ground.name : 'None found'}
+                </p>
+              </div>
               {bestCandidate && (
-                <div className="mt-2.5">
+                <div className="mt-3 flex items-center justify-between gap-2">
                   <AssessmentBadge
                     status={bestCandidate.assessment_status}
                     label={bestCandidate.assessment_label}
                   />
+                  <Link
+                    to={`/grounds/${encodeURIComponent(bestCandidate.ground.ground_id)}`}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--hero-muted)] hover:text-white transition-colors shrink-0"
+                  >
+                    <span>Inspect</span>
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Link>
                 </div>
               )}
             </div>
 
-            <div className="cp-card p-5">
-              <p className="text-[13px] font-medium text-[var(--text-secondary)]">Evidence Confidence</p>
+            <div className="cp-card p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-medium text-[var(--text-secondary)]">Evidence Confidence</p>
+                <ShieldCheck className="h-4 w-4 text-[var(--accent-terracotta)]" aria-hidden="true" />
+              </div>
               {bestCandidate ? (
-                <div className="mt-2.5">
+                <div className="mt-2.5 space-y-2.5">
                   <ConfidenceBadge
                     score={bestCandidate.confidence_score ?? bestCandidate.ground.confidence_score}
                     level={bestCandidate.confidence_level ?? bestCandidate.ground.confidence_level}
                   />
-                  <p className="mt-2 text-[12px] text-[var(--text-secondary)] flex items-center gap-1">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-terracotta)]" aria-hidden="true" />
+                  {typeof (bestCandidate.confidence_score ?? bestCandidate.ground.confidence_score) === 'number' && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-secondary)]" aria-hidden="true">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-300"
+                        style={{
+                          width: `${Math.max(
+                            6,
+                            Math.min(100, Math.round((bestCandidate.confidence_score ?? bestCandidate.ground.confidence_score) as number))
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <p className="text-[12px] text-[var(--text-secondary)]">
                     Separate from air-quality safety
                   </p>
                 </div>
@@ -367,16 +447,19 @@ export function DiscoverPage() {
               )}
             </div>
 
-            <div className="cp-card-sage p-5">
-              <p className="text-[13px] font-medium text-[var(--text-secondary)]">Nearby Station Coverage</p>
+            <div className="cp-card-sage p-5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-medium text-[var(--text-secondary)]">Nearby Station Coverage</p>
+                <Radio className="h-4 w-4 text-[var(--accent-terracotta)] opacity-85" aria-hidden="true" />
+              </div>
               {stationCoverageSummary ? (
                 <>
-                  <p className="mt-1.5 font-editorial cp-data-value text-[var(--text-heading)]">
+                  <p className="mt-2 font-editorial cp-data-value text-[var(--text-heading)]">
                     {stationCoverageSummary.stations_found}
                   </p>
                   <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
                     {stationCoverageSummary.fresh_stations != null
-                      ? `${stationCoverageSummary.fresh_stations} fresh`
+                      ? `${stationCoverageSummary.fresh_stations} fresh monitoring station(s)`
                       : 'Monitoring stations in area'}
                   </p>
                 </>

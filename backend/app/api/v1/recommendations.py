@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from app.api.v1.environment import get_environment_service
 from app.api.v1.grounds import get_ground_service
 from app.core.dependencies import get_request_id
 from app.schemas.common import ApiResponse, ok_response
@@ -13,7 +14,10 @@ from app.services.recommendation import RecommendationService
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
-_recommendation_service = RecommendationService(ground_service=get_ground_service())
+_recommendation_service = RecommendationService(
+    ground_service=get_ground_service(),
+    environment_service=get_environment_service(),
+)
 
 
 def get_recommendation_service() -> RecommendationService:

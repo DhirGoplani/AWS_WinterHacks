@@ -23,6 +23,7 @@ export function LocationSearch({
   className?: string;
 }) {
   const [query, setQuery] = useState(value?.label ?? '');
+  const [debouncedQuery, setDebouncedQuery] = useState(value?.label ?? '');
   const [open, setOpen] = useState(false);
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
@@ -31,8 +32,17 @@ export function LocationSearch({
   useEffect(() => {
     if (value?.label && value.label !== query && !open) {
       setQuery(value.label);
+      setDebouncedQuery(value.label);
     }
   }, [value?.label]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, open]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -44,7 +54,8 @@ export function LocationSearch({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const { data: suggestions = [], isFetching, isError } = useLocationSearch(open ? query : '');
+  const { data: suggestions = [], isFetching, isError } = useLocationSearch(open ? debouncedQuery : '');
+  const isDebouncing = open && query.trim().length >= 2 && query.trim() !== debouncedQuery.trim();
 
   const handleSelectSuggestion = (item: LocationSuggestion) => {
     const label =
@@ -116,6 +127,7 @@ export function LocationSearch({
               type="button"
               onClick={() => {
                 setQuery('');
+                setDebouncedQuery('');
                 setOpen(false);
               }}
               aria-label="Clear location search"
@@ -154,7 +166,7 @@ export function LocationSearch({
           role="listbox"
           className="absolute left-0 right-0 z-30 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-lg"
         >
-          {isFetching ? (
+          {isFetching || isDebouncing ? (
             <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Searching locations…

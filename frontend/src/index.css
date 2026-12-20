@@ -2,14 +2,28 @@
 @import "leaflet/dist/leaflet.css";
 
 @layer base {
+  :root {
+    --in-oklab: ;
+  }
+
+  @supports (background: linear-gradient(in oklab, white, black)) {
+    :root {
+      --in-oklab: in oklab;
+    }
+  }
+
   :root,
   [data-theme="light"] {
+    color-scheme: light;
     --bg-main: #F2F0E6;
     --bg-secondary: #E5E9DD;
     --bg-card: #FAF9F3;
     --bg-elevated: #FFFFFF;
     --bg-sage: #DCE5D7;
     --bg-input: #FAF9F3;
+    --surface-highlight: rgba(255, 255, 255, 0.7);
+    --card-shadow: 0 1px 2px rgba(23, 43, 32, 0.05), 0 8px 24px -4px rgba(23, 43, 32, 0.06);
+    --card-shadow-hover: 0 4px 10px rgba(23, 43, 32, 0.08), 0 16px 32px -8px rgba(23, 43, 32, 0.12);
 
     --accent-primary: #203B2C;
     --accent-primary-hover: #172B20;
@@ -66,12 +80,16 @@
   }
 
   [data-theme="dark"] {
+    color-scheme: dark;
     --bg-main: #102219;
     --bg-secondary: #182C20;
     --bg-card: #1A3023;
     --bg-elevated: #203727;
     --bg-sage: #182C20;
     --bg-input: #12251A;
+    --surface-highlight: rgba(255, 255, 255, 0.06);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 26px -6px rgba(0, 0, 0, 0.35);
+    --card-shadow-hover: 0 6px 16px rgba(0, 0, 0, 0.35), 0 18px 36px -8px rgba(0, 0, 0, 0.45);
 
     --accent-primary: #294832;
     --accent-primary-hover: #355B3D;
@@ -157,34 +175,43 @@
 
 .cp-hero-title {
   font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
-  font-size: clamp(2.5rem, 4.4vw, 4.25rem);
+  font-size: clamp(2.5rem, 1.5rem + 3vw, 4.25rem);
   line-height: 1.06;
   letter-spacing: -0.02em;
   font-weight: 400;
+  text-wrap: balance;
 }
 
 .cp-page-title {
   font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
-  font-size: clamp(2rem, 3.2vw, 3rem);
+  font-size: clamp(2rem, 1.25rem + 2vw, 3rem);
   line-height: 1.12;
   letter-spacing: -0.015em;
   font-weight: 400;
+  text-wrap: balance;
 }
 
 .cp-section-title {
   font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
-  font-size: clamp(1.5rem, 2.2vw, 2rem);
+  font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2rem);
   line-height: 1.2;
   letter-spacing: -0.01em;
   font-weight: 400;
+  text-wrap: balance;
 }
 
 .cp-card-title {
   font-family: 'DM Serif Display', Georgia, Cambria, 'Times New Roman', serif;
-  font-size: clamp(1.2rem, 1.4vw, 1.375rem);
+  font-size: clamp(1.2rem, 1rem + 0.5vw, 1.375rem);
   line-height: 1.28;
   letter-spacing: -0.01em;
   font-weight: 400;
+  text-wrap: balance;
+}
+
+.cp-prose {
+  text-wrap: pretty;
+  max-width: 65ch;
 }
 
 .cp-data-value {
@@ -210,60 +237,82 @@
 }
 
 .cp-card {
-  border-radius: 12px;
+  border-radius: 14px;
+  corner-shape: squircle;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-card);
   color: var(--text-main);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.03);
-  transition: background-color 200ms ease, border-color 200ms ease;
+  box-shadow: inset 0 1px 0 var(--surface-highlight), var(--card-shadow);
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
 }
 
 .cp-card-sage {
-  border-radius: 12px;
+  border-radius: 14px;
+  corner-shape: squircle;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-sage);
   color: var(--text-main);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .cp-panel-sage {
-  border-radius: 12px;
+  border-radius: 14px;
+  corner-shape: squircle;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-secondary);
   color: var(--text-main);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .cp-section-forest {
   border-radius: 16px;
-  border: 1px solid var(--border-subtle);
-  background: linear-gradient(135deg, var(--hero-bg) 0%, var(--hero-bg-end) 100%);
+  corner-shape: squircle;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(140deg var(--in-oklab), var(--hero-bg) 0%, var(--hero-bg-end) 100%);
   color: var(--hero-text);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px -4px rgba(14, 29, 21, 0.28);
+}
+
+.cp-card-glass {
+  border-radius: 16px;
+  corner-shape: squircle;
+  border: 1px solid var(--border-subtle);
+  background-color: color-mix(in oklab, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--text-main);
+  box-shadow: inset 0 1px 0 var(--surface-highlight), var(--card-shadow);
 }
 
 .cp-card-interactive {
-  border-radius: 12px;
+  border-radius: 14px;
+  corner-shape: squircle;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-card);
   color: var(--text-main);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.025);
-  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+  box-shadow: inset 0 1px 0 var(--surface-highlight), var(--card-shadow);
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 .cp-card-interactive:hover {
   border-color: var(--border-strong);
   background-color: var(--bg-elevated);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 var(--surface-highlight), var(--card-shadow-hover);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(-2px);
+  }
 }
 
 .cp-input {
   background-color: var(--bg-input);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
-  border-radius: 8px;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  border-radius: 10px;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
 .cp-input::placeholder {
@@ -273,33 +322,46 @@
 .cp-input:focus {
   border-color: var(--accent-primary);
   outline: none;
-  box-shadow: 0 0 0 2px rgba(84, 118, 83, 0.22);
+  box-shadow: 0 0 0 3px rgba(84, 118, 83, 0.2);
 }
 
 .cp-btn-primary {
   background-color: var(--accent-primary);
   color: var(--text-on-accent);
-  border-radius: 8px;
-  transition: background-color 150ms ease, opacity 150ms ease;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(23, 43, 32, 0.16);
+  transition: background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease, transform 120ms ease;
+  }
 }
 
-.cp-btn-primary:hover {
+.cp-btn-primary:hover:not(:disabled) {
   background-color: var(--accent-primary-hover);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 14px -2px rgba(23, 43, 32, 0.24);
+}
+
+.cp-btn-primary:active:not(:disabled) {
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(1px);
+  }
 }
 
 @keyframes cpFadeIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    translate: 0 6px;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    translate: 0 0;
   }
 }
 
 .cp-fade-in {
-  animation: cpFadeIn 220ms ease-out both;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cpFadeIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 /* Theme-aware Leaflet map styling */
@@ -314,19 +376,29 @@
 }
 
 .cp-ground-marker {
-  transition: transform 180ms ease, box-shadow 180ms ease;
+  transition: box-shadow 180ms ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 180ms ease, box-shadow 180ms ease;
+  }
 }
 
 .cp-ground-marker:hover {
-  transform: scale(1.12);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1.12);
+  }
 }
 
 .cp-station-marker {
-  transition: transform 180ms ease, box-shadow 180ms ease;
+  transition: box-shadow 180ms ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 180ms ease, box-shadow 180ms ease;
+  }
 }
 
 .cp-station-marker:hover {
-  transform: rotate(45deg) scale(1.12);
+  @media (prefers-reduced-motion: no-preference) {
+    transform: rotate(45deg) scale(1.12);
+  }
 }
 
 .leaflet-popup-content-wrapper {
@@ -350,18 +422,4 @@
   box-shadow: none;
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-  .cp-card-interactive:hover {
-    transform: none;
-  }
 }

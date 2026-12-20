@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from app.api.v1.environment import get_environment_service
 from app.core.dependencies import get_request_id
 from app.schemas.common import ApiResponse, ok_response
 from app.schemas.station import NearbyStationsData, StationDetail, StationHistoryData
@@ -12,7 +13,12 @@ from app.services.station import StationService
 
 router = APIRouter(prefix="/stations", tags=["stations"])
 
-_station_service = StationService()
+_env_service = get_environment_service()
+_station_service = StationService(
+    station_repo=_env_service.station_repo,
+    aqi_repo=_env_service.aqi_repo,
+    aq_provider=_env_service.aq_provider,
+)
 
 
 def get_station_service() -> StationService:

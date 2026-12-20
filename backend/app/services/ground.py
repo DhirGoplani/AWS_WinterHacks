@@ -44,6 +44,7 @@ class GroundService:
         self._inflight_discovery: dict[tuple[float, float, float], asyncio.Task[list[dict[str, Any]]]] = {}
         self._discovered_by_id: dict[str, dict[str, Any]] = {}
         self._persisted_ids: set[str] = set()
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     async def _discover_osm(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
         if self.discovery_provider is None:
@@ -100,12 +101,13 @@ class GroundService:
 
         async def _save_one(ground: dict[str, Any]) -> None:
             try:
-                await self.ground_repo.put_ground(ground)
+                await self.ground_repo.put_ground(ground, invalidate=False)
                 self._persisted_ids.add(str(ground["ground_id"]))
             except Exception as exc:
                 logger.debug("Skipping DynamoDB persist for ground %s: %s", ground.get("ground_id"), exc)
 
         await asyncio.gather(*(_save_one(g) for g in to_save[:30]))
+        self.ground_repo.invalidate_cache()
 
     async def discover_candidates(
         self, latitude: float, longitude: float, radius_km: float
@@ -116,8 +118,10 @@ class GroundService:
             self.ground_repo.list_by_geohash_prefixes(cells),
             self._discover_osm(latitude, longitude, radius_km),
         )
-        if osm_candidates:
-            await self._persist_new_grounds(osm_candidates, db_candidates)
+        if osm_candidates and getattr(self.ground_repo, "_table", None) is None:
+            task = asyncio.create_task(self._persist_new_grounds(osm_candidates, db_candidates))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
         return deduplicate_grounds([*db_candidates, *osm_candidates])
 
     async def get_ground_raw(self, ground_id: str) -> dict[str, Any] | None:

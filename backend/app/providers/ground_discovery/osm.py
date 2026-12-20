@@ -55,8 +55,8 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
         results: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
 
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            for term in ("cricket", "cricket ground", "cricket stadium"):
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            for term in ("cricket ground", "cricket stadium"):
                 try:
                     resp = await client.get(
                         NOMINATIM_SEARCH_URL,
@@ -133,7 +133,7 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
     async def discover(self, latitude: float, longitude: float, radius_km: float) -> list[dict[str, Any]]:
         radius_m = int(max(500, min(radius_km, self.settings.max_search_radius_km) * 1000))
         query = (
-            f"[out:json][timeout:6];"
+            f"[out:json][timeout:4];"
             f"("
             f'  nwr["sport"="cricket"](around:{radius_m},{latitude},{longitude});'
             f'  nwr["leisure"="stadium"]["name"~"[Cc]ricket"](around:{radius_m},{latitude},{longitude});'
@@ -141,7 +141,7 @@ class OsmOverpassProvider(GroundDiscoveryProvider):
             f"out center tags;"
         )
         headers = {"User-Agent": f"{self.settings.app_name}/1.0"}
-        timeout_sec = min(max(self.settings.provider_timeout_seconds, 6.0), 8.0)
+        timeout_sec = min(max(self.settings.provider_timeout_seconds, 4.0), 5.5)
         urls = (OVERPASS_URL,) if self._client is not None else OVERPASS_URLS
 
         payload: dict[str, Any] | None = None
