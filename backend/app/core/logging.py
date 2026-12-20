@@ -28,6 +28,19 @@ class StructuredJsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
+class RedactQueryStringFilter(logging.Filter):
+    """Strip query strings (which carry user coordinates) from uvicorn access-log lines.
+
+    uvicorn.access records use args = (client_addr, method, full_path, http_version, status).
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = (*args[:2], args[2].split("?", 1)[0] + "?<redacted>", *args[3:])
+        return True
+
+
 def configure_logging(level: str = "INFO") -> None:
     """Configure root logger with structured JSON formatting."""
     root = logging.getLogger()
@@ -35,3 +48,9 @@ def configure_logging(level: str = "INFO") -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(StructuredJsonFormatter())
     root.handlers = [handler]
+
+    # Never log request query strings: they contain the user's coordinates.
+    logging.getLogger("uvicorn.access").addFilter(RedactQueryStringFilter())
+    # httpx logs every outbound URL at INFO, including lat/lon sent to Open-Meteo/Overpass.
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)

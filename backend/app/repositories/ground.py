@@ -1,15 +1,25 @@
-"""Repository for the `grounds` DynamoDB table (Section 4.2)."""
+"""Repository for the `grounds` DynamoDB table (Section 4.2).
+
+Spatial search and the admin pending queue are served by GSIs, never by table scans:
+
+* ``geohash-index``              PK ``geohash_prefix`` (4 chars), SK ``geohash`` (6 chars)
+* ``verification-status-index``  PK ``verification_status``, SK ``created_at``
+
+``geohash_prefix`` is a derived attribute. It is set centrally in ``put_ground_sync`` so
+every writer (admin API, OSM discovery, seed script) gets it automatically.
+"""
 from __future__ import annotations
 
-import threading
+import asyncio
 import time
 from typing import Any
 
-from boto3.dynamodb.conditions import Attr
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from app.core.config import Settings, get_settings
 from app.repositories.dynamodb import decimal_to_native, get_dynamodb_resource, native_to_decimal, run_ddb
+from app.utils.geohash import cell_key_parts, encode as geohash_encode, partition_prefix
 
 
 class GroundRepository:
@@ -24,9 +34,8 @@ class GroundRepository:
         self.settings = settings or get_settings()
         self._table = table
         self._cache_ttl_seconds = cache_ttl_seconds
-        self._cached_all: list[dict[str, Any]] | None = None
-        self._cached_at: float = 0.0
-        self._cache_lock = threading.Lock()
+        # geohash cell -> (monotonic timestamp, items)
+        self._cell_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     def _get_table(self):
         if self._table is not None:
@@ -35,31 +44,19 @@ class GroundRepository:
         return ddb.Table(self.settings.grounds_table)
 
     def invalidate_cache(self) -> None:
-        self._cached_all = None
-        self._cached_at = 0.0
+        self._cell_cache.clear()
 
-    def _scan_all_sync(self) -> list[dict[str, Any]]:
+    def _query_all_sync(self, **kwargs: Any) -> list[dict[str, Any]]:
+        """Run a Query and follow LastEvaluatedKey until exhausted."""
         table = self._get_table()
         items: list[dict[str, Any]] = []
-        resp = table.scan()
-        items.extend(decimal_to_native(resp.get("Items", [])))
-        while "LastEvaluatedKey" in resp:
-            resp = table.scan(ExclusiveStartKey=resp["LastEvaluatedKey"])
+        while True:
+            resp = table.query(**kwargs)
             items.extend(decimal_to_native(resp.get("Items", [])))
-        return items
-
-    def _get_all_cached_sync(self) -> list[dict[str, Any]]:
-        now = time.monotonic()
-        if self._cached_all is not None and (now - self._cached_at) < self._cache_ttl_seconds:
-            return list(self._cached_all)
-        with self._cache_lock:
-            now = time.monotonic()
-            if self._cached_all is not None and (now - self._cached_at) < self._cache_ttl_seconds:
-                return list(self._cached_all)
-            items = self._scan_all_sync()
-            self._cached_all = items
-            self._cached_at = time.monotonic()
-            return list(items)
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                return items
+            kwargs["ExclusiveStartKey"] = last_key
 
     def get_by_id_sync(self, ground_id: str) -> dict[str, Any] | None:
         table = self._get_table()
@@ -70,38 +67,71 @@ class GroundRepository:
     async def get_by_id(self, ground_id: str) -> dict[str, Any] | None:
         return await run_ddb(self.get_by_id_sync, ground_id)
 
+    def _list_cell_sync(self, cell: str) -> list[dict[str, Any]]:
+        """Query one geohash cell through the geohash GSI (short per-cell cache)."""
+        now = time.monotonic()
+        cached = self._cell_cache.get(cell)
+        if cached is not None and (now - cached[0]) < self._cache_ttl_seconds:
+            return list(cached[1])
+
+        pk, sk_prefix = cell_key_parts(cell)
+        condition = Key("geohash_prefix").eq(pk)
+        if sk_prefix is not None:
+            condition = condition & Key("geohash").begins_with(sk_prefix)
+        items = self._query_all_sync(
+            IndexName=self.settings.grounds_geohash_index,
+            KeyConditionExpression=condition,
+        )
+        self._cell_cache[cell] = (time.monotonic(), items)
+        return list(items)
+
+    @staticmethod
+    def _dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[str] = set()
+        out: list[dict[str, Any]] = []
+        for item in items:
+            gid = str(item.get("ground_id") or "")
+            if gid and gid in seen:
+                continue
+            seen.add(gid)
+            out.append(item)
+        return out
+
     def list_by_geohash_prefixes_sync(self, prefixes: list[str]) -> list[dict[str, Any]]:
-        """Return grounds whose geohash starts with any of the candidate cells."""
-        all_grounds = self._get_all_cached_sync()
-        prefix_tuple = tuple(prefixes)
-        return [
-            item
-            for item in all_grounds
-            if str(item.get("geohash") or "").startswith(prefix_tuple)
-        ]
+        """Return grounds in the given geohash cells (>= 4 chars each), via the GSI."""
+        results: list[dict[str, Any]] = []
+        for cell in prefixes:
+            results.extend(self._list_cell_sync(cell))
+        return self._dedupe(results)
 
     async def list_by_geohash_prefixes(self, prefixes: list[str]) -> list[dict[str, Any]]:
-        return await run_ddb(self.list_by_geohash_prefixes_sync, prefixes)
+        per_cell = await asyncio.gather(*(run_ddb(self._list_cell_sync, cell) for cell in prefixes))
+        return self._dedupe([item for cell_items in per_cell for item in cell_items])
 
     def list_pending_sync(self) -> list[dict[str, Any]]:
-        table = self._get_table()
-        items: list[dict[str, Any]] = []
-        resp = table.scan(FilterExpression=Attr("verification_status").eq("pending"))
-        items.extend(decimal_to_native(resp.get("Items", [])))
-        while "LastEvaluatedKey" in resp:
-            resp = table.scan(
-                FilterExpression=Attr("verification_status").eq("pending"),
-                ExclusiveStartKey=resp["LastEvaluatedKey"],
-            )
-            items.extend(decimal_to_native(resp.get("Items", [])))
-        return items
+        return self._query_all_sync(
+            IndexName=self.settings.grounds_status_index,
+            KeyConditionExpression=Key("verification_status").eq("pending"),
+        )
 
     async def list_pending(self) -> list[dict[str, Any]]:
         return await run_ddb(self.list_pending_sync)
 
+    @staticmethod
+    def _with_geohash_prefix(item: dict[str, Any]) -> dict[str, Any]:
+        """Return a copy of the item with the derived GSI partition attribute set."""
+        out = dict(item)
+        gh = out.get("geohash")
+        if not gh and out.get("latitude") is not None and out.get("longitude") is not None:
+            gh = geohash_encode(float(out["latitude"]), float(out["longitude"]), precision=6)
+            out["geohash"] = gh
+        if gh:
+            out["geohash_prefix"] = partition_prefix(str(gh))
+        return out
+
     def put_ground_sync(self, item: dict[str, Any], *, invalidate: bool = True) -> dict[str, Any]:
         table = self._get_table()
-        ddb_item = native_to_decimal(item)
+        ddb_item = native_to_decimal(self._with_geohash_prefix(item))
         table.put_item(Item=ddb_item)
         if invalidate:
             self.invalidate_cache()
@@ -112,6 +142,10 @@ class GroundRepository:
 
     def update_ground_sync(self, ground_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         clean = {k: v for k, v in updates.items() if v is not None}
+        # geohash_prefix is derived; never let callers set it independently of geohash.
+        clean.pop("geohash_prefix", None)
+        if clean.get("geohash"):
+            clean["geohash_prefix"] = partition_prefix(str(clean["geohash"]))
         if not clean:
             return self.get_by_id_sync(ground_id)
         table = self._get_table()

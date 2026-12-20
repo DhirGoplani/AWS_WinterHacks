@@ -58,7 +58,18 @@ interface RequestOptions {
   params?: Record<string, string | number | boolean | undefined | null>;
 }
 
-function buildUrl(path: string, params?: RequestOptions['params']): string {
+// Precise user coordinates end up in proxy/CDN/server access logs as query parameters.
+// 3 decimal places is ~100 m, which is ample for a 2-50 km search radius.
+const COORDINATE_PARAMS = new Set(['latitude', 'longitude']);
+const COORDINATE_DECIMALS = 3;
+
+export function roundCoordinate(value: number): number {
+  const factor = 10 ** COORDINATE_DECIMALS;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+export function buildUrl(path: string, params?: RequestOptions['params']): string {
   const base = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const full = `${base}${normalizedPath}`;
@@ -67,7 +78,7 @@ function buildUrl(path: string, params?: RequestOptions['params']): string {
   const search = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && String(v).trim() !== '') {
-      search.set(k, String(v));
+      search.set(k, COORDINATE_PARAMS.has(k) && typeof v === 'number' ? String(roundCoordinate(v)) : String(v));
     }
   }
   const qs = search.toString();

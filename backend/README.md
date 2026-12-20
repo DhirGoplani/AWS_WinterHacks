@@ -37,7 +37,7 @@ backend/
 │   │   └── analytics.py                     # HourlyAqiData, AqiTrendsData, CoverageData
 │   ├── repositories/
 │   │   ├── dynamodb.py                      # Boto3 resource/client cache, Decimal<->native, run_ddb()
-│   │   ├── ground.py                        # `grounds` table CRUD, pending scan, 120s spatial cache
+│   │   ├── ground.py                        # `grounds` table CRUD, GSI queries (geohash + pending), 120s per-cell cache
 │   │   ├── mapping.py                       # `ground_station_mapping` query & batch writes
 │   │   ├── station.py                       # `aqi_stations` read & lat/lon normalization (15m cache)
 │   │   ├── aqi.py                           # `aqi_readings` latest/history queries + strict TTL filter
@@ -244,11 +244,24 @@ python scripts/create_tables.py
 python scripts/seed_grounds.py
 ```
 
+If the `grounds` table already exists, add the GSIs and backfill `geohash_prefix` once:
+
+```bash
+python scripts/add_ground_indexes.py
+```
+
+The API role needs `dynamodb:Query` on `table/grounds` **and** `table/grounds/index/*`.
+
 ### Run API Server
 
 ```bash
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-access-log
 ```
+
+`--no-access-log` keeps uvicorn from logging request query strings (which contain user
+coordinates); the app logs `METHOD /path -> status` itself. In production also disable
+ALB/CloudFront access logging, or accept that they will only see coordinates rounded to
+3 decimals by the frontend.
 
 ### Run Test Suite (22 Tests)
 
