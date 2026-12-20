@@ -15,6 +15,7 @@ from app.core.dependencies import get_app_settings
 from app.main import create_app
 from app.repositories.aqi import AqiRepository
 from app.repositories.ground import GroundRepository
+from tests.gsi_fakes import forbid_scan, query_grounds_index
 from app.repositories.mapping import GroundStationMappingRepository
 from app.repositories.station import StationRepository
 from app.services.analytics import AnalyticsService
@@ -80,9 +81,10 @@ class _FakeGroundTable:
         item = self.items.get(Key["ground_id"])
         return {"Item": item} if item else {}
 
-    def scan(self, **_kwargs):
-        pending = [v for v in self.items.values() if v.get("verification_status") == "pending"]
-        return {"Items": pending}
+    scan = staticmethod(forbid_scan)
+
+    def query(self, **kwargs):
+        return query_grounds_index(list(self.items.values()), **kwargs)
 
     def put_item(self, Item: dict):
         self.items[Item["ground_id"]] = Item

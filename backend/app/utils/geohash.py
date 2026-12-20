@@ -1,6 +1,11 @@
 """Pure-Python base32 geohash encoding, decoding, and neighbour cell lookup (Section 4.5)."""
 from __future__ import annotations
 
+# Length of the coarse geohash stored as the `grounds` GSI partition key. It must not
+# exceed the shortest precision returned by `precision_for_radius_km` (currently 4),
+# so every search cell is either exactly one partition or lives inside one.
+PARTITION_PRECISION = 4
+
 _BASE32 = "0123456789bcdefghjkmnpqrstuvwxyz"
 _DECODE_MAP = {ch: idx for idx, ch in enumerate(_BASE32)}
 
@@ -134,3 +139,21 @@ def search_cells(latitude: float, longitude: float, radius_km: float) -> list[st
         if cell not in seen:
             seen.append(cell)
     return seen
+
+
+def partition_prefix(geohash: str) -> str:
+    """Return the coarse geohash prefix used as the GSI partition key."""
+    if len(geohash) < PARTITION_PRECISION:
+        raise ValueError(f"Geohash '{geohash}' is shorter than {PARTITION_PRECISION} characters")
+    return geohash[:PARTITION_PRECISION].lower()
+
+
+def cell_key_parts(cell: str) -> tuple[str, str | None]:
+    """Split a search cell into (GSI partition key, sort-key prefix or None).
+
+    A cell of exactly PARTITION_PRECISION characters is a whole partition; a longer
+    cell is a ``begins_with`` range inside its parent partition.
+    """
+    cell = cell.lower()
+    pk = partition_prefix(cell)
+    return pk, (cell if len(cell) > PARTITION_PRECISION else None)

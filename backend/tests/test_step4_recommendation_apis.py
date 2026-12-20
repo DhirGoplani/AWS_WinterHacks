@@ -22,6 +22,7 @@ from app.services.recommendation import RecommendationService
 from app.services.weather import WeatherService
 from app.utils.datetime_utils import to_utc_iso
 from app.utils.geohash import encode as gh_encode
+from tests.gsi_fakes import query_grounds_index
 
 
 class _InMemoryTable:
@@ -38,6 +39,8 @@ class _InMemoryTable:
         return {"Items": list(self._items)}
 
     def query(self, **kwargs):
+        if kwargs.get("IndexName"):
+            return query_grounds_index(self._items, **kwargs)
         # Support mapping query by ground_id or aqi query by station_id
         expr = kwargs.get("KeyConditionExpression")
         # Evaluate simplistic Key matching via attribute values on Boto3 ConditionBase if needed,

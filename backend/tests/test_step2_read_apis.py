@@ -24,6 +24,7 @@ from app.services.station import StationService
 from app.utils.datetime_utils import to_utc_iso
 from app.utils.geohash import decode_bounds, encode as gh_encode, neighbors as gh_neighbors, search_cells
 from app.utils.haversine import haversine_km
+from tests.gsi_fakes import query_grounds_index
 
 
 class _FakeTable:
@@ -48,6 +49,8 @@ class _FakeTable:
         return resp
 
     def query(self, **kwargs):
+        if kwargs.get("IndexName"):
+            return query_grounds_index(self._items, **kwargs)
         start = int(kwargs.get("ExclusiveStartKey", {}).get("idx", 0))
         limit = int(kwargs.get("Limit", 100))
         # Filter by station_id if present in mock items
@@ -311,3 +314,34 @@ def test_ground_service_merges_osm_discovery_and_resolves_detail():
     assert detail.status_code == 200
     assert detail.json()["data"]["city"] == "Bengaluru"
     assert detail.json()["data"]["source_reference"] == "osm:way/987654"
+
+
+def test_ground_repository_uses_gsi_query_not_scan_and_paginates():
+    from tests.gsi_fakes import forbid_scan
+
+    items = [
+        {"ground_id": f"g{i}", "geohash": gh_encode(22.72 + i * 0.0001, 75.86, 6)}
+        for i in range(5)
+    ] + [{"ground_id": "far", "geohash": gh_encode(28.61, 77.20, 6)}]
+    table = _FakeTable(items)
+    table.scan = forbid_scan  # any scan fails the test
+    repo = GroundRepository(table=table)
+
+    cells = search_cells(22.72, 75.86, 10.0)
+    found = {g["ground_id"] for g in repo.list_by_geohash_prefixes_sync(cells)}
+    assert found == {f"g{i}" for i in range(5)}  # paginated over >1 page, "far" excluded
+
+
+def test_ground_repository_sets_geohash_prefix_on_put():
+    class _Put:
+        def __init__(self):
+            self.saved = None
+
+        def put_item(self, Item):
+            self.saved = Item
+
+    table = _Put()
+    repo = GroundRepository(table=table)
+    repo.put_ground_sync({"ground_id": "x", "latitude": 22.72, "longitude": 75.86})
+    assert table.saved["geohash"] == gh_encode(22.72, 75.86, 6)
+    assert table.saved["geohash_prefix"] == table.saved["geohash"][:4]

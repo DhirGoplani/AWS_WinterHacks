@@ -63,7 +63,7 @@ class GroundService:
         try:
             items = await task
         except Exception as exc:
-            logger.warning("OSM ground discovery failed for (%s, %s, %s): %s", latitude, longitude, radius_km, exc)
+            logger.warning("OSM ground discovery failed (radius_km=%s): %s", radius_km, exc)
             return []
         finally:
             if self._inflight_discovery.get(key) is task:

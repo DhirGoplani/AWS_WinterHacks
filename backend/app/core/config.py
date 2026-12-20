@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     aws_region: str = "ap-southeast-2"
     grounds_table: str = "grounds"
     ground_station_mapping_table: str = "ground_station_mapping"
+    grounds_geohash_index: str = "geohash-index"
+    grounds_status_index: str = "verification-status-index"
     aqi_stations_table: str = "aqi_stations"
     aqi_readings_table: str = "aqi_readings"
     meteo_locations_table: str = "meteo_locations"
